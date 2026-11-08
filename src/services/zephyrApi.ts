@@ -41,6 +41,20 @@ function getAuthHeaders(): HeadersInit {
   return headers;
 }
 
+export function parseSemver(tag: string): [number, number, number] {
+  const match = tag.match(/^v?(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!match) return [0, 0, 0];
+  return [parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3] || '0', 10)];
+}
+
+export function compareSemverDesc(a: string, b: string): number {
+  const [majA, minA, patchA] = parseSemver(a);
+  const [majB, minB, patchB] = parseSemver(b);
+  if (majA !== majB) return majB - majA;
+  if (minA !== minB) return minB - minA;
+  return patchB - patchA;
+}
+
 export async function fetchReleases(): Promise<{ releases: Release[]; source: 'api' | 'cached' | 'bundled'; rateLimitRemaining?: number }> {
   try {
     const res = await fetch(`${GITHUB_API_BASE}/repos/zephyrproject-rtos/zephyr/releases?per_page=30`, {
@@ -60,11 +74,12 @@ export async function fetchReleases(): Promise<{ releases: Release[]; source: 'a
         },
       ];
 
+      const tagReleases: Release[] = [];
       for (const r of data) {
         const tag = r.tag_name || '';
         if (!tag || tag.includes('-rc')) continue;
         const isLts = tag.includes('3.7') || tag.includes('3.4') || tag.includes('2.7');
-        releases.push({
+        tagReleases.push({
           tag,
           name: r.name || `Zephyr ${tag}`,
           lts: isLts,
@@ -72,9 +87,15 @@ export async function fetchReleases(): Promise<{ releases: Release[]; source: 'a
         });
       }
 
-      if (releases.length > 1) {
-        releases[1].isLatest = true;
+      // Sort semantic version descending so newer releases (e.g. v4.5.0)
+      // take precedence over patch releases of older series (e.g. v4.3.2)
+      tagReleases.sort((a, b) => compareSemverDesc(a.tag, b.tag));
+
+      if (tagReleases.length > 0) {
+        tagReleases[0].isLatest = true;
       }
+
+      releases.push(...tagReleases);
 
       try {
         localStorage.setItem('zephyr_startr_cached_releases', JSON.stringify(releases));
@@ -94,7 +115,16 @@ export async function fetchReleases(): Promise<{ releases: Release[]; source: 'a
       localStorage.getItem('zephyr_initializer_cached_releases') ||
       localStorage.getItem('zephyrinit_cached_releases');
     if (cached) {
-      return { releases: JSON.parse(cached), source: 'cached' };
+      const parsed: Release[] = JSON.parse(cached);
+      // Ensure the cached dataset contains at least v4.5.0; if it's an older cache, bypass and use bundled
+      const has45OrNewer = parsed.some((r) => {
+        const [maj, min] = parseSemver(r.tag);
+        return maj > 4 || (maj === 4 && min >= 5);
+      });
+      if (has45OrNewer) {
+        return { releases: parsed, source: 'cached' };
+      }
+      localStorage.removeItem('zephyr_startr_cached_releases');
     }
   } catch {
     // Ignore cache error

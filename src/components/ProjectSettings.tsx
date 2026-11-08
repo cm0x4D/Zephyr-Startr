@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Cpu, Layers, Check, ChevronDown, Package, FileCode2, HelpCircle } from 'lucide-react';
 import type { Board, ProjectConfig, ProjectTemplate, Release } from '../types';
 
@@ -27,9 +27,33 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
   onChangeConfig,
   onOpenBoardModal,
 }) => {
-  // Key releases to display prominently
-  const prominentReleases = releases.slice(0, 4);
-  const otherReleases = releases.slice(4);
+  // Key releases to display prominently: main (Dev), latest (v4.5.0), previous stable, and latest LTS
+  const prominentReleases = useMemo(() => {
+    if (releases.length <= 4) return releases;
+    const mainRel = releases.find((r) => r.isBranch || r.tag === 'main');
+    const latestRel = releases.find((r) => r.isLatest) || releases[1];
+    const ltsRel = releases.find((r) => r.lts);
+    const prevStable = releases.find(
+      (r) => r !== mainRel && r !== latestRel && r !== ltsRel && !r.isBranch
+    );
+
+    const result: Release[] = [];
+    if (mainRel) result.push(mainRel);
+    if (latestRel && !result.includes(latestRel)) result.push(latestRel);
+    if (prevStable && !result.includes(prevStable)) result.push(prevStable);
+    if (ltsRel && !result.includes(ltsRel)) result.push(ltsRel);
+
+    for (const r of releases) {
+      if (result.length >= 4) break;
+      if (!result.includes(r)) result.push(r);
+    }
+    return result;
+  }, [releases]);
+
+  const otherReleases = useMemo(() => {
+    const prominentTags = new Set(prominentReleases.map((r) => r.tag));
+    return releases.filter((r) => !prominentTags.has(r.tag));
+  }, [releases, prominentReleases]);
 
   return (
     <section className="settings-panel">

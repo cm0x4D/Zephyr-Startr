@@ -6,11 +6,23 @@
     "isBranch": true
   },
   {
+    "tag": "v4.5.0",
+    "name": "Zephyr 4.5.0",
+    "lts": false,
+    "publishedAt": "2026-10-28T22:23:36Z",
+    "isLatest": true
+  },
+  {
     "tag": "v4.4.2",
     "name": "Zephyr 4.4.2",
     "lts": false,
-    "publishedAt": "2026-08-07T15:36:32Z",
-    "isLatest": true
+    "publishedAt": "2026-08-07T15:36:32Z"
+  },
+  {
+    "tag": "v4.3.2",
+    "name": "Zephyr 4.3.2",
+    "lts": false,
+    "publishedAt": "2026-10-30T20:17:12Z"
   },
   {
     "tag": "v4.3.1",

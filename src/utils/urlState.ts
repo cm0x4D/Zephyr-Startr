@@ -38,7 +38,13 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
 
     const state: Partial<ProjectConfig> = {};
     if (name) state.name = name;
-    if (version) state.zephyrVersion = version;
+    if (version) {
+      let v = version;
+      if (v === '4.5') v = 'v4.5.0';
+      else if (v === '4.4') v = 'v4.4.2';
+      else if (v === '3.7') v = 'v3.7.2';
+      state.zephyrVersion = v;
+    }
     if (board) state.boardId = board;
     if (template) state.templateId = template;
     if (workspace === 'standalone' || workspace === 'application') {

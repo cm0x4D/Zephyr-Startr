@@ -56,7 +56,7 @@ const DEFAULT_TEMPLATES: ProjectTemplate[] = [
 
 const DEFAULT_CONFIG: ProjectConfig = {
   name: 'my-zephyr-app',
-  zephyrVersion: 'v4.4.2',
+  zephyrVersion: 'v4.5.0',
   boardId: 'nrf52840dk/nrf52840',
   templateId: 'blinky',
   language: 'c',
