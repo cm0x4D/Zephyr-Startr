@@ -1754,3 +1754,8 @@
   color: #7dd3fc;
   text-transform: none;
 }
+
+.pill-badge.devicetree.on-board {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}

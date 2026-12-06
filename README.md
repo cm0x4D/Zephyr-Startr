@@ -19,7 +19,7 @@ No backend server is required — everything runs entirely client-side and can b
 * **Per-Release Board Lists**:
   Every supported Zephyr release and `main` gets its own board list, generated from the Zephyr tree (`board.yml` + Twister board files). Targets are exact `west build -b` identifiers, and the HAL module is chosen from the board's SoC.
 * **Module Options Tree**:
-  Every selected module expands into its Kconfig options, grouped by menu and generated per release from the Zephyr docs' Kconfig database: checkboxes, numbers with ranges, choices and help texts. Options whose prerequisites are off are hidden; drivers that devicetree enables are marked. Only changed values are written to `prj.conf`, and the module catalog is checked against every release at build time.
+  Every selected module expands into its Kconfig options, grouped by menu and generated per release from the Zephyr docs' Kconfig database: checkboxes, numbers with ranges, choices and help texts. Options whose prerequisites are off are hidden; drivers that devicetree enables show whether the selected board has the hardware (Zephyr 4.3+, from the docs board catalog), and drivers for hardware the board lacks are hidden. Only changed values are written to `prj.conf`, and the module catalog is checked against every release at build time.
 * **Supported Releases First**:
   Follows the [Zephyr release policy](https://docs.zephyrproject.org/latest/releases/index.html): the two most recent release series plus LTS series within their 5-year support window (currently `v4.5.0`, `v4.4.2`, `v3.7.2` LTS), each at its latest patch release. Older releases back to 3.7 remain selectable but are greyed out and marked EOL or superseded. The list is regenerated at every deploy; releases published since then are picked up live from the GitHub API.
 * **Fast, Intuitive UX**:
@@ -40,6 +40,7 @@ zephyr-startr/
 │   └── data/
 │       ├── boards/           # generated: one board list per release (<tag>.json)
 │       ├── kconfig/          # generated: per release, module index + one options subtree per module
+│       ├── hardware/         # generated: per release, devicetree compatibles per board (4.3+)
 │       ├── modules.json      # embedded subsystems and drivers catalog
 │       └── releases.json     # generated: supported releases & LTS markers
 ├── scripts/

@@ -48,6 +48,7 @@ jobs:
           path: |
             public/data/boards
             public/data/kconfig
+            public/data/hardware
             node_modules/.cache/zephyr-startr
           key: zephyr-data-${{ github.run_id }}
           restore-keys: zephyr-data-

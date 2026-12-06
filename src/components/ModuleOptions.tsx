@@ -5,12 +5,15 @@ import {
   choiceMembers,
   countOptions,
   describeDefault,
+  dtHasValue,
+  dtStatus,
   evaluate,
   fetchModuleKconfig,
   plainDefault,
   quote,
   unquote,
   validateNumber,
+  type BoardHardware,
   type KconfigSymbol,
   type MenuNode,
   type ModuleKconfig,
@@ -24,6 +27,9 @@ interface ModuleOptionsProps {
   values: Record<string, string>;
   /** Everything known from the project: module defaults, custom Kconfig and all changed options */
   knownValues: Map<string, string>;
+  /** Devicetree hardware of the selected board; null when unknown (before Zephyr 4.3) */
+  hardware: BoardHardware | null;
+  boardLabel: string;
   onSet: (symbol: string, value: string | undefined) => void;
 }
 
@@ -32,7 +38,15 @@ const EXPAND_ALL_LIMIT = 40;
 
 const isLiteral = (v: string | undefined) => v !== undefined && /^(y|n|-?\d+|0x[0-9a-fA-F]+|".*")$/.test(v);
 
-export const ModuleOptions: React.FC<ModuleOptionsProps> = ({ version, moduleId, values, knownValues, onSet }) => {
+export const ModuleOptions: React.FC<ModuleOptionsProps> = ({
+  version,
+  moduleId,
+  values,
+  knownValues,
+  hardware,
+  boardLabel,
+  onSet,
+}) => {
   const [data, setData] = useState<ModuleKconfig | null | undefined>(undefined);
   const [query, setQuery] = useState('');
   const [showUnavailable, setShowUnavailable] = useState(false);
@@ -72,6 +86,8 @@ export const ModuleOptions: React.FC<ModuleOptionsProps> = ({ version, moduleId,
         const choice = data.options.find((o) => data.symbols[o]?.c?.includes(name));
         if (choice) return selectedMember(choice) === name ? 'y' : 'n';
       }
+      const dt = dtHasValue(hardware, name);
+      if (dt !== undefined) return dt;
       const known = knownValues.get(name);
       if (known !== undefined) return known;
       const sym = data?.symbols[name];
@@ -80,7 +96,7 @@ export const ModuleOptions: React.FC<ModuleOptionsProps> = ({ version, moduleId,
       if (isLiteral(d)) return d;
       return sym.t === 'b' && !sym.d?.length ? 'n' : undefined;
     },
-    [data, members, knownValues, selectedMember]
+    [data, members, knownValues, selectedMember, hardware]
   );
 
   const { tree, hidden, total } = useMemo(() => {
@@ -146,6 +162,38 @@ export const ModuleOptions: React.FC<ModuleOptionsProps> = ({ version, moduleId,
 
   const unavailable = (sym: KconfigSymbol) => evaluate(sym.dep, lookup) === false;
 
+  const dtBadge = (sym: KconfigSymbol) => {
+    const status = dtStatus(hardware, sym);
+    if (status === true)
+      return (
+        <span className="pill-badge devicetree on-board" title={`${boardLabel}'s devicetree has this hardware`}>
+          on board
+        </span>
+      );
+    if (status === false)
+      return (
+        <span className="pill-badge devicetree" title={`${boardLabel}'s devicetree has no such hardware`}>
+          not on board
+        </span>
+      );
+    return (
+      <span className="pill-badge devicetree" title="Built automatically when the board's devicetree has matching hardware">
+        devicetree
+      </span>
+    );
+  };
+
+  const dtHelp = (sym: KconfigSymbol) => {
+    const status = dtStatus(hardware, sym);
+    if (status === true)
+      return `${boardLabel}'s devicetree describes this hardware, so the driver is built by default. If the node is disabled (status = "disabled"), enable it in a devicetree overlay. You can switch the driver off here.`;
+    if (status === false)
+      return `${boardLabel}'s devicetree has no such hardware. To use an external device, add a node for it in a devicetree overlay; the driver is then enabled automatically.`;
+    return `This driver is enabled automatically when the board's devicetree has a matching, enabled node${
+      hardware ? '' : ' (which boards have it is only known for Zephyr 4.3 and newer)'
+    }. You can only switch it off here; to add the hardware, use a devicetree overlay.`;
+  };
+
   const label = (name: string, sym: KconfigSymbol) => (
     <button
       type="button"
@@ -155,11 +203,7 @@ export const ModuleOptions: React.FC<ModuleOptionsProps> = ({ version, moduleId,
     >
       <span className="option-prompt">{sym.p}</span>
       <code className="option-name">{name.replace(/^CONFIG_/, '')}</code>
-      {sym.dt && (
-        <span className="pill-badge devicetree" title="Built automatically when the board's devicetree has matching hardware">
-          devicetree
-        </span>
-      )}
+      {sym.dt && dtBadge(sym)}
     </button>
   );
 
@@ -172,12 +216,7 @@ export const ModuleOptions: React.FC<ModuleOptionsProps> = ({ version, moduleId,
             <strong>Depends on:</strong> <code>{sym.dep}</code>
           </p>
         )}
-        {sym.dt && (
-          <p>
-            This driver is enabled automatically when the board's devicetree has a matching, enabled node. You can only
-            switch it off here; to add the hardware, use a devicetree overlay.
-          </p>
-        )}
+        {sym.dt && <p>{dtHelp(sym)}</p>}
         {describeDefault(sym) && (
           <p>
             <strong>Default:</strong> <code>{describeDefault(sym)}</code>
@@ -293,7 +332,14 @@ export const ModuleOptions: React.FC<ModuleOptionsProps> = ({ version, moduleId,
           )}
         </div>
         {(hidden > 0 || showUnavailable) && (
-          <label className="options-toggle">
+          <label
+            className="options-toggle"
+            title={
+              hardware
+                ? `Options whose dependencies are not met, including drivers for hardware ${boardLabel} does not have`
+                : 'Options whose dependencies are not met'
+            }
+          >
             <input type="checkbox" checked={showUnavailable} onChange={(e) => setShowUnavailable(e.target.checked)} />
             Show {hidden} unavailable
           </label>

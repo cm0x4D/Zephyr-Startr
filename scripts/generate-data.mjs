@@ -4,6 +4,8 @@
  *
  *   public/data/releases.json          supported releases (>= 4.0, plus LTS) and `main`
  *   public/data/boards/<tag>.json      one board list per release
+ *   public/data/kconfig/<tag>/         Kconfig option subtrees of the catalog modules
+ *   public/data/hardware/<tag>.json    devicetree compatibles per board (from the docs board catalog)
  *
  * Boards are read from each release's tree: `board.yml` (name, vendor, SoCs) and the Twister
  * board YAMLs (exact `west build -b` identifiers, arch, RAM/flash, supported features).
@@ -25,6 +27,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = join(ROOT, 'public', 'data');
 const BOARDS_DIR = join(DATA_DIR, 'boards');
 const KCONFIG_DIR = join(DATA_DIR, 'kconfig');
+const HARDWARE_DIR = join(DATA_DIR, 'hardware');
+// Bump when the .meta.json content changes, so cached release data is regenerated
+const META_SCHEMA = 2;
 // Raw kconfig.json downloads (10-17 MB each), kept out of public/
 const RAW_CACHE_DIR = join(ROOT, 'node_modules', '.cache', 'zephyr-startr');
 const MODULES_FILE = join(DATA_DIR, 'modules.json');
@@ -217,10 +222,15 @@ function deriveTargets(boardName, socList, socs) {
   return targets;
 }
 
+/**
+ * Returns the board list and, for matching the docs board catalog, [docs name, board directory, board]
+ * per board: the catalog identifies boards by `full_name` (or the name) and links to their doc page.
+ */
 function buildBoards(src) {
   const vendors = readVendorPrefixes(src);
   const socs = readSocs(src);
   const boards = [];
+  const docKeys = [];
 
   for (const boardYml of walk(join(src, 'boards'), (n) => n === 'board.yml')) {
     const dir = dirname(boardYml);
@@ -235,6 +245,7 @@ function buildBoards(src) {
 
     for (const def of defs) {
       if (!def?.name) continue;
+      docKeys.push([def.full_name || def.name, relative(join(src, 'boards'), dir), def.name]);
       const socList = (def.socs || []).filter((s) => s?.name);
       const socNames = socList.map((s) => s.name);
 
@@ -294,11 +305,91 @@ function buildBoards(src) {
   }
 
   const seen = new Set();
-  return boards
+  const list = boards
     .filter((b) => (seen.has(b.id) ? false : seen.add(b.id)))
     .map((b) => (POPULAR.has(b.id) ? { ...b, popular: true } : b))
     .map((b) => JSON.parse(JSON.stringify(b))) // drop undefined fields
     .sort((a, b) => Number(!!b.popular) - Number(!!a.popular) || a.name.localeCompare(b.name));
+  return { boards: list, docKeys };
+}
+
+// ---------------------------------------------------------------------------
+// Hardware: devicetree compatibles per board, from the docs board catalog
+// ---------------------------------------------------------------------------
+
+const unescapeHtml = (s) =>
+  s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+/**
+ * The board catalog (docs 4.0+) lists, per board, the compatibles of all devicetree nodes of all its
+ * targets, whether `okay` or `disabled`; "zephyr,*" compatibles are left out except for native_sim.
+ * So it tells whether the hardware exists on a board, not whether its node is enabled.
+ * Output: { compatibles: [...], boards: { <board>: [index, ...] } }.
+ */
+async function buildHardware(tag, docKeys) {
+  const docsVersion = tag === 'main' ? 'latest' : tag.replace(/^v/, '');
+  const res = await fetch(`https://docs.zephyrproject.org/${docsVersion}/boards/index.html`);
+  if (!res.ok) throw new Error(`board catalog for ${tag}: ${res.status} ${res.statusText}`);
+  const html = await res.text();
+
+  const byName = new Map();
+  const byDir = new Map();
+  for (const [docName, dir, board] of docKeys) {
+    if (!byName.has(docName)) byName.set(docName, []);
+    byName.get(docName).push(board);
+    if (!byDir.has(dir)) byDir.set(dir, []);
+    byDir.get(dir).push(board);
+  }
+
+  const compatibles = [];
+  const compatIndex = new Map();
+  const boards = {};
+  let cards = 0;
+  const unmatched = [];
+  for (const [, attrs] of html.matchAll(/<a\s+class="board-card"([\s\S]*?)>/g)) {
+    cards++;
+    const attr = (n) => unescapeHtml(attrs.match(new RegExp(`${n}="([^"]*)"`))?.[1] ?? '');
+    const name = attr('data-name');
+    const docDir = attr('href').match(/boards\/(.+?)\/doc\//)?.[1];
+    const targets = byName.get(name) ?? (docDir ? byDir.get(docDir) : undefined);
+    if (!targets) {
+      unmatched.push(name);
+      continue;
+    }
+    const indices = attr('data-compatibles')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((c) => {
+        if (!compatIndex.has(c)) compatIndex.set(c, compatibles.push(c) - 1);
+        return compatIndex.get(c);
+      })
+      .sort((a, b) => a - b);
+    if (!indices.length) continue; // catalogs before 4.3 carry no compatibles
+    for (const board of targets) boards[board] = Array.from(new Set([...(boards[board] ?? []), ...indices]));
+  }
+  if (unmatched.length) console.warn(`  ${tag}: ${unmatched.length} catalog boards not matched (${unmatched.slice(0, 5).join(', ')}…)`);
+  return { data: { compatibles, boards }, cards, matched: Object.keys(boards).length };
+}
+
+async function generateHardware(releases, docKeysByTag) {
+  mkdirSync(HARDWARE_DIR, { recursive: true });
+  for (const rel of releases) {
+    const out = join(HARDWARE_DIR, `${rel.tag}.json`);
+    if (isFresh(out, rel.tag) && !docKeysByTag.has(rel.tag)) continue;
+    const docKeys = docKeysByTag.get(rel.tag) ?? JSON.parse(readFileSync(join(BOARDS_DIR, `${rel.tag}.meta.json`), 'utf8')).docKeys;
+    try {
+      const { data, cards, matched } = await buildHardware(rel.tag, docKeys);
+      writeFileSync(out, JSON.stringify(data));
+      console.log(`  ${rel.tag}: hardware of ${matched} boards (${cards} catalog cards, ${data.compatibles.length} compatibles)`);
+    } catch (err) {
+      // Optional data: the app then simply shows no per-board driver status
+      console.warn(`  ${rel.tag}: no hardware data (${err.message})`);
+      writeFileSync(out, JSON.stringify({ compatibles: [], boards: {} }));
+    }
+  }
+  for (const f of readdirSync(HARDWARE_DIR)) {
+    if (!releases.some((r) => `${r.tag}.json` === f)) rmSync(join(HARDWARE_DIR, f));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -458,22 +549,26 @@ async function main() {
   console.log(`Releases: ${releases.map((r) => r.tag).join(', ')}`);
 
   const work = mkdtempSync(join(tmpdir(), 'zephyr-startr-'));
+  const docKeysByTag = new Map(); // releases whose boards were regenerated
+  const publicMeta = ({ boardCount, rustRevision }) => ({ boardCount, rustRevision });
   try {
     for (const rel of releases) {
       const out = join(BOARDS_DIR, `${rel.tag}.json`);
       const metaFile = join(BOARDS_DIR, `${rel.tag}.meta.json`);
-      if (isFresh(out, rel.tag) && existsSync(metaFile)) {
-        Object.assign(rel, JSON.parse(readFileSync(metaFile, 'utf8')));
+      const cached = isFresh(out, rel.tag) && existsSync(metaFile) ? JSON.parse(readFileSync(metaFile, 'utf8')) : null;
+      if (cached?.schema === META_SCHEMA) {
+        Object.assign(rel, publicMeta(cached));
         console.log(`  ${rel.tag}: up to date`);
         continue;
       }
       const src = join(work, rel.tag);
       checkout(rel.tag, src);
-      const boards = buildBoards(src);
-      const meta = { boardCount: boards.length, rustRevision: readRustRevision(src) };
+      const { boards, docKeys } = buildBoards(src);
+      const meta = { schema: META_SCHEMA, boardCount: boards.length, rustRevision: readRustRevision(src), docKeys };
       writeFileSync(out, JSON.stringify(boards));
       writeFileSync(metaFile, JSON.stringify(meta));
-      Object.assign(rel, meta);
+      docKeysByTag.set(rel.tag, docKeys);
+      Object.assign(rel, publicMeta(meta));
       rmSync(src, { recursive: true, force: true });
       console.log(`  ${rel.tag}: ${boards.length} boards`);
     }
@@ -486,6 +581,7 @@ async function main() {
   for (const f of readdirSync(BOARDS_DIR)) if (!keep.has(f)) rmSync(join(BOARDS_DIR, f));
 
   await generateKconfig(releases);
+  await generateHardware(releases, docKeysByTag);
 
   writeFileSync(join(DATA_DIR, 'releases.json'), JSON.stringify(releases, null, 2) + '\n');
   console.log('Wrote public/data/releases.json');

@@ -281,3 +281,58 @@ export function buildTree(data: ModuleKconfig, include: (name: string) => boolea
 export function countOptions(node: TreeNode): number {
   return node.kind === 'option' ? 1 : node.children.reduce((n, c) => n + countOptions(c), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Board hardware (devicetree compatibles per board, Zephyr 4.3+)
+// ---------------------------------------------------------------------------
+
+interface HardwareFile {
+  compatibles: string[];
+  boards: Record<string, number[]>;
+}
+
+/**
+ * What the board's devicetree describes, as DT_HAS_<compat>_ENABLED names. The docs catalog lists the
+ * compatibles of `okay` and `disabled` nodes alike, so presence means "the hardware is there", not
+ * "it is enabled"; "zephyr,*" compatibles are only listed for native_sim.
+ */
+export interface BoardHardware {
+  board: string;
+  dtHas: Set<string>;
+  /** zephyr,* compatibles are included (native_sim only) */
+  includesZephyr: boolean;
+}
+
+const hardwareCache = new Map<string, Promise<HardwareFile | null>>();
+
+export const dtHasSymbol = (compatible: string) =>
+  `DT_HAS_${compatible.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}_ENABLED`;
+
+export async function fetchBoardHardware(version: string, board: string): Promise<BoardHardware | null> {
+  if (!hardwareCache.has(version)) {
+    hardwareCache.set(version, getJson<HardwareFile>(`./data/hardware/${encodeURIComponent(version)}.json`));
+  }
+  const file = await hardwareCache.get(version)!;
+  const indices = file?.boards?.[board];
+  if (!file || !indices?.length) return null;
+  return {
+    board,
+    dtHas: new Set(indices.map((i) => dtHasSymbol(file.compatibles[i]))),
+    includesZephyr: board === 'native_sim',
+  };
+}
+
+/** y / n for a DT_HAS_*_ENABLED symbol on this board, undefined when the catalog cannot tell. */
+export function dtHasValue(hw: BoardHardware | null | undefined, name: string): string | undefined {
+  if (!hw || !/^DT_HAS_\w+_ENABLED$/.test(name)) return undefined;
+  if (hw.dtHas.has(name)) return 'y';
+  return name.startsWith('DT_HAS_ZEPHYR_') && !hw.includesZephyr ? undefined : 'n';
+}
+
+/** Whether a devicetree-driven option's hardware is on the board: true / false / unknown. */
+export function dtStatus(hw: BoardHardware | null | undefined, sym: KconfigSymbol): boolean | null {
+  if (!hw || !sym.dt || !sym.dep) return null;
+  const values = (sym.dep.match(/\bDT_HAS_\w+_ENABLED\b/g) ?? []).map((n) => dtHasValue(hw, n));
+  if (values.includes('y')) return true;
+  return values.length && values.every((v) => v === 'n') ? false : null;
+}

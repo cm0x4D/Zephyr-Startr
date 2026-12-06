@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useDismiss } from '../hooks/useDismiss';
 import { AlertTriangle, Check, ChevronRight, Plus, Search, X } from 'lucide-react';
 import { ModuleOptions } from './ModuleOptions';
-import type { KconfigIndex } from '../services/kconfig';
+import type { BoardHardware, KconfigIndex } from '../services/kconfig';
 import type { Module } from '../types';
 
 interface DependenciesProps {
@@ -12,6 +12,8 @@ interface DependenciesProps {
   kconfigIndex: KconfigIndex | null;
   moduleOptions: Record<string, Record<string, string>>;
   knownValues: Map<string, string>;
+  boardHardware: BoardHardware | null;
+  boardLabel: string;
   onSetOption: (moduleId: string, symbol: string, value: string | undefined) => void;
   onToggleModule: (moduleId: string) => void;
   onRemoveModule: (moduleId: string) => void;
@@ -38,6 +40,8 @@ export const Dependencies: React.FC<DependenciesProps> = ({
   kconfigIndex,
   moduleOptions,
   knownValues,
+  boardHardware,
+  boardLabel,
   onSetOption,
   onToggleModule,
   onRemoveModule,
@@ -196,6 +200,8 @@ export const Dependencies: React.FC<DependenciesProps> = ({
                     moduleId={m.id}
                     values={moduleOptions[m.id] ?? {}}
                     knownValues={knownValues}
+                    hardware={boardHardware}
+                    boardLabel={boardLabel}
                     onSet={(sym, value) => onSetOption(m.id, sym, value)}
                   />
                 )}

@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import type { Board, GeneratedFile, Module, ProjectConfig, ProjectTemplate, Release } from './types';
 import { fetchBoards, fetchModules, fetchReleases, findBoard } from './services/zephyrApi';
-import { fetchKconfigIndex, parseKconfigLines, type KconfigIndex } from './services/kconfig';
+import {
+  fetchBoardHardware,
+  fetchKconfigIndex,
+  parseKconfigLines,
+  type BoardHardware,
+  type KconfigIndex,
+} from './services/kconfig';
 import { downloadProjectZip, generateAllFiles } from './services/generator';
 import { decodeProjectState, encodeProjectState } from './utils/urlState';
 import { Header } from './components/Header';
@@ -212,6 +218,23 @@ export const App: React.FC = () => {
       ignore = true;
     };
   }, [config.zephyrVersion]);
+
+  // Devicetree hardware of the selected board (Zephyr 4.3+), for the driver status in the options tree
+  const boardName = currentBoard?.board;
+  const hardwareKey = boardName ? `${config.zephyrVersion}/${boardName}` : '';
+  const [hardware, setHardware] = useState<{ key: string; hw: BoardHardware | null } | null>(null);
+  useEffect(() => {
+    if (!boardName) return;
+    let ignore = false;
+    const key = `${config.zephyrVersion}/${boardName}`;
+    fetchBoardHardware(config.zephyrVersion, boardName).then((hw) => {
+      if (!ignore) setHardware({ key, hw });
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [config.zephyrVersion, boardName]);
+  const boardHardware = hardware?.key === hardwareKey ? hardware.hw : null;
 
   const currentRelease = useMemo(
     () => releases.find((r) => r.tag === config.zephyrVersion),
@@ -433,6 +456,8 @@ export const App: React.FC = () => {
             kconfigIndex={kconfigIndex}
             moduleOptions={config.moduleOptions}
             knownValues={knownValues}
+            boardHardware={boardHardware}
+            boardLabel={currentBoard?.name ?? config.boardId}
             onSetOption={handleSetModuleOption}
             onToggleModule={handleToggleModule}
             onRemoveModule={handleRemoveModule}
