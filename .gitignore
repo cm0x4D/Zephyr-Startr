@@ -27,4 +27,5 @@ dist-ssr
 public/data/boards/
 public/data/kconfig/
 public/data/hardware/
+public/data/devicetree/
 public/data/releases.json

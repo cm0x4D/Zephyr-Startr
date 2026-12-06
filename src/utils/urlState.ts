@@ -28,6 +28,9 @@ export function encodeProjectState(config: ProjectConfig): string {
   if (config.customKconfig.length > 0) {
     params.set('kconfig', encodeURIComponent(config.customKconfig.join(';')));
   }
+  if (config.dtsOverlay?.trim()) {
+    params.set('dts', config.dtsOverlay);
+  }
   return `${window.location.pathname}?${params.toString()}`;
 }
 
@@ -43,6 +46,7 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
     const modulesStr = params.get('modules');
     const kconfigStr = params.get('kconfig');
     const optionsStr = params.get('options');
+    const dts = params.get('dts');
 
     if (!name && !version && !board && !template && !modulesStr && !workspace && !lang) {
       return null;
@@ -92,6 +96,7 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
         // ignore malformed options
       }
     }
+    if (dts) state.dtsOverlay = dts;
     if (kconfigStr) {
       state.customKconfig = decodeURIComponent(kconfigStr)
         .split(';')

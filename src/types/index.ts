@@ -78,6 +78,8 @@ export interface ProjectConfig {
   /** Per module: Kconfig options changed in the options tree (CONFIG_NAME -> prj.conf value) */
   moduleOptions: Record<string, Record<string, string>>;
   workspaceType: WorkspaceType;
+  /** Devicetree overlay for the selected board target */
+  dtsOverlay: string;
 }
 
 export interface GeneratedFile {

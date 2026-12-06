@@ -6,6 +6,8 @@
  *   public/data/boards/<tag>.json      one board list per release
  *   public/data/kconfig/<tag>/         Kconfig option subtrees of the catalog modules
  *   public/data/hardware/<tag>.json    devicetree compatibles per board (from the docs board catalog)
+ *   public/data/devicetree/<tag>/      per board: labelled devicetree nodes of every target (for the DTS
+ *                                      editor), plus _bindings.json: the release's devicetree bindings
  *
  * Boards are read from each release's tree: `board.yml` (name, vendor, SoCs) and the Twister
  * board YAMLs (exact `west build -b` identifiers, arch, RAM/flash, supported features).
@@ -22,14 +24,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load as loadYamlText } from 'js-yaml';
+import { readTargetLabels, targetDtsFile } from './dts.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = join(ROOT, 'public', 'data');
 const BOARDS_DIR = join(DATA_DIR, 'boards');
 const KCONFIG_DIR = join(DATA_DIR, 'kconfig');
 const HARDWARE_DIR = join(DATA_DIR, 'hardware');
+const DEVICETREE_DIR = join(DATA_DIR, 'devicetree');
 // Bump when the .meta.json content changes, so cached release data is regenerated
-const META_SCHEMA = 2;
+const META_SCHEMA = 3;
 // Raw kconfig.json downloads (10-17 MB each), kept out of public/
 const RAW_CACHE_DIR = join(ROOT, 'node_modules', '.cache', 'zephyr-startr');
 const MODULES_FILE = join(DATA_DIR, 'modules.json');
@@ -130,13 +134,13 @@ function git(args, cwd) {
   execFileSync('git', args, { cwd, stdio: ['ignore', 'ignore', 'pipe'] });
 }
 
-/** Shallow, blobless, sparse checkout of just the files we parse (~25 MB). */
+/** Shallow, blobless, sparse checkout of just the files we parse (~90 MB). */
 function checkout(ref, dir) {
   git(['clone', '-q', '--filter=blob:none', '--no-checkout', '--depth', '1', '--branch', ref,
     `https://github.com/${REPO}.git`, dir]);
   git(['sparse-checkout', 'set', '--no-cone',
-    '/boards/**/board.yml', '/boards/**/*.yaml', '/soc/**/soc.yml',
-    '/dts/bindings/vendor-prefixes.txt', '/submanifests/optional.yaml'], dir);
+    '/boards/**/board.yml', '/boards/**/*.yaml', '/boards/**/*.dts', '/boards/**/*.dtsi', '/boards/**/*.h',
+    '/soc/**/soc.yml', '/dts/**', '/include/zephyr/dt-bindings/**', '/submanifests/optional.yaml'], dir);
   git(['checkout', '-q'], dir);
 }
 
@@ -231,6 +235,7 @@ function buildBoards(src) {
   const socs = readSocs(src);
   const boards = [];
   const docKeys = [];
+  const devicetree = new Map(); // board -> { rows: [], index: Map<rowKey, i>, t: { target: [i...] } }
 
   for (const boardYml of walk(join(src, 'boards'), (n) => n === 'board.yml')) {
     const dir = dirname(boardYml);
@@ -285,6 +290,22 @@ function buildBoards(src) {
         const single = socNames.length === 1;
         const id = single && target === `${def.name}/${socNames[0]}` ? def.name : target;
         const qualifiers = target.split('/').slice(single ? 2 : 1).join('/');
+        const arch = info.arch || fallbackArch;
+        const dtsFile = arch ? targetDtsFile(dir, def.name, target, single) : null;
+        if (dtsFile) {
+          try {
+            const { rows } = readTargetLabels(src, dtsFile, arch);
+            if (!devicetree.has(def.name)) devicetree.set(def.name, { rows: [], index: new Map(), t: {} });
+            const dt = devicetree.get(def.name);
+            dt.t[id] = rows.map((row) => {
+              const key = JSON.stringify(row);
+              if (!dt.index.has(key)) dt.index.set(key, dt.rows.push(row) - 1);
+              return dt.index.get(key);
+            });
+          } catch (err) {
+            console.warn(`    ${id}: devicetree not read (${err.message})`);
+          }
+        }
         boards.push({
           id,
           target: id,
@@ -310,7 +331,94 @@ function buildBoards(src) {
     .map((b) => (POPULAR.has(b.id) ? { ...b, popular: true } : b))
     .map((b) => JSON.parse(JSON.stringify(b))) // drop undefined fields
     .sort((a, b) => Number(!!b.popular) - Number(!!a.popular) || a.name.localeCompare(b.name));
-  return { boards: list, docKeys };
+  return { boards: list, docKeys, devicetree };
+}
+
+// ---------------------------------------------------------------------------
+// Devicetree bindings (for the DTS editor)
+// ---------------------------------------------------------------------------
+
+const BINDING_TYPES = {
+  string: 's', int: 'i', boolean: 'b', array: 'a', 'uint8-array': 'u', 'string-array': 'S',
+  phandle: 'p', phandles: 'P', 'phandle-array': 'A', path: 'h', compound: 'c',
+};
+
+/** First sentence, at most `max` characters. */
+function firstSentence(text, max) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const s = t.match(/^.*?[.!?](\s|$)/)?.[0] ?? t;
+  return (s.length > max ? `${s.slice(0, max - 1)}…` : s).trim();
+}
+
+/**
+ * Compact binding: { inc?: [file | {n, a?: allowlist, b?: blocklist}], p?: { prop: [type, required, enum|0, desc] },
+ * child?: binding, bus?, on?, d?: description }. Includes are resolved by the app.
+ */
+function compactBinding(doc) {
+  const out = {};
+  const inc = doc.include ? (Array.isArray(doc.include) ? doc.include : [doc.include]) : [];
+  if (inc.length) {
+    out.inc = inc.map((x) =>
+      typeof x === 'string'
+        ? x
+        : JSON.parse(JSON.stringify({ n: x.name, a: x['property-allowlist'], b: x['property-blocklist'] }))
+    );
+  }
+  const props = {};
+  for (const [name, p] of Object.entries(doc.properties || {})) {
+    if (!p) {
+      props[name] = [];
+      continue;
+    }
+    const e = [BINDING_TYPES[p.type] || '', p.required ? 1 : 0];
+    if (Array.isArray(p.enum)) e[2] = p.enum;
+    else if (p.const !== undefined) e[2] = [p.const];
+    const d = firstSentence(p.description, 140);
+    if (d) {
+      e[2] ??= 0;
+      e[3] = d;
+    }
+    props[name] = e;
+  }
+  if (Object.keys(props).length) out.p = props;
+  if (doc['child-binding']) out.child = compactBinding(doc['child-binding']);
+  if (doc.bus) out.bus = doc.bus;
+  if (doc['on-bus']) out.on = doc['on-bus'];
+  return out;
+}
+
+/** { files: { <file name>: binding }, compat: { <compatible>: [file name, ...] } } */
+function buildBindings(src) {
+  const files = {};
+  const compat = {};
+  for (const file of walk(join(src, 'dts', 'bindings'), (n) => n.endsWith('.yaml'))) {
+    const doc = loadYaml(file);
+    if (!doc || typeof doc !== 'object') continue;
+    const key = file.split('/').pop();
+    const b = compactBinding(doc);
+    if (typeof doc.compatible === 'string') {
+      b.d = firstSentence(doc.description, 200);
+      (compat[doc.compatible] ??= []).push(key);
+    }
+    files[key] = b;
+  }
+  return { files, compat };
+}
+
+/** public/data/devicetree/<tag>/<board>.json: { rows: [[label, path, compatibles, okay]], t: { target: [row] } } */
+function writeDevicetree(tag, devicetree, bindings) {
+  const dir = join(DEVICETREE_DIR, tag);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  let bytes = 0;
+  for (const [board, dt] of devicetree) {
+    const json = JSON.stringify({ rows: dt.rows, t: dt.t });
+    bytes += json.length;
+    writeFileSync(join(dir, `${board}.json`), json);
+  }
+  const b = JSON.stringify(bindings);
+  writeFileSync(join(dir, '_bindings.json'), b);
+  return { boards: devicetree.size, bytes: bytes + b.length, compatibles: Object.keys(bindings.compat).length };
 }
 
 // ---------------------------------------------------------------------------
@@ -582,14 +690,18 @@ async function main() {
       const out = join(BOARDS_DIR, `${rel.tag}.json`);
       const metaFile = join(BOARDS_DIR, `${rel.tag}.meta.json`);
       const cached = isFresh(out, rel.tag) && existsSync(metaFile) ? JSON.parse(readFileSync(metaFile, 'utf8')) : null;
-      if (cached?.schema === META_SCHEMA) {
+      if (cached?.schema === META_SCHEMA && existsSync(join(DEVICETREE_DIR, rel.tag, '_bindings.json'))) {
         Object.assign(rel, publicMeta(cached));
         console.log(`  ${rel.tag}: up to date`);
         continue;
       }
       const src = join(work, rel.tag);
       checkout(rel.tag, src);
-      const { boards, docKeys } = buildBoards(src);
+      const { boards, docKeys, devicetree } = buildBoards(src);
+      const dt = writeDevicetree(rel.tag, devicetree, buildBindings(src));
+      console.log(
+        `  ${rel.tag}: devicetree of ${dt.boards} boards, ${dt.compatibles} bindings (${(dt.bytes / 1048576).toFixed(1)} MiB)`
+      );
       const meta = { schema: META_SCHEMA, boardCount: boards.length, rustRevision: readRustRevision(src), docKeys };
       writeFileSync(out, JSON.stringify(boards));
       writeFileSync(metaFile, JSON.stringify(meta));
@@ -605,6 +717,11 @@ async function main() {
   // Remove board files of releases that are no longer listed
   const keep = new Set(releases.flatMap((r) => [`${r.tag}.json`, `${r.tag}.meta.json`]));
   for (const f of readdirSync(BOARDS_DIR)) if (!keep.has(f)) rmSync(join(BOARDS_DIR, f));
+  if (existsSync(DEVICETREE_DIR)) {
+    for (const f of readdirSync(DEVICETREE_DIR)) {
+      if (!releases.some((r) => r.tag === f)) rmSync(join(DEVICETREE_DIR, f), { recursive: true, force: true });
+    }
+  }
 
   await generateKconfig(releases);
   await generateHardware(releases, docKeysByTag);

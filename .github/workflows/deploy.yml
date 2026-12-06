@@ -49,6 +49,7 @@ jobs:
             public/data/boards
             public/data/kconfig
             public/data/hardware
+            public/data/devicetree
             node_modules/.cache/zephyr-startr
           key: zephyr-data-${{ github.run_id }}
           restore-keys: zephyr-data-

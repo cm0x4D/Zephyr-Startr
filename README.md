@@ -22,6 +22,8 @@ No backend server is required — everything runs entirely client-side and can b
   Every selected module expands into its Kconfig options, grouped by menu and generated per release from the Zephyr docs' Kconfig database: checkboxes, numbers with ranges, choices and help texts. Options whose prerequisites are off are hidden; drivers that devicetree enables show whether the selected board has the hardware (Zephyr 4.3+, from the docs board catalog), and drivers for hardware the board lacks are hidden. Only changed values are written to `prj.conf`, and the module catalog is checked against every release at build time.
 * **Advanced Kconfig Editor**:
   Extra `prj.conf` lines get autocomplete over all Kconfig symbols of the selected release (by name or description) and are checked as you type: unknown symbols, symbols without a prompt, wrong value types and out-of-range numbers are flagged.
+* **Devicetree Overlay Editor**:
+  A CodeMirror editor for `boards/<board>.overlay` with syntax highlighting, autocompletion (the selected board target's node labels, compatibles filtered by bus, properties and enum values from the bindings, `chosen` entries) and linting (syntax, unknown labels, disabled nodes, unknown compatibles and properties, missing required properties, wrong value types). Board labels come from each target's DTS and bindings from `dts/bindings`, both generated per release.
 * **Supported Releases First**:
   Follows the [Zephyr release policy](https://docs.zephyrproject.org/latest/releases/index.html): the two most recent release series plus LTS series within their 5-year support window (currently `v4.5.0`, `v4.4.2`, `v3.7.2` LTS), each at its latest patch release. Older releases back to 3.7 remain selectable but are greyed out and marked EOL or superseded. The list is regenerated at every deploy; releases published since then are picked up live from the GitHub API.
 * **Fast, Intuitive UX**:
@@ -43,6 +45,7 @@ zephyr-startr/
 │       ├── boards/           # generated: one board list per release (<tag>.json)
 │       ├── kconfig/          # generated: per release, module index, one options subtree per module, all symbols
 │       ├── hardware/         # generated: per release, devicetree compatibles per board (4.3+)
+│       ├── devicetree/       # generated: per release, labelled nodes per board target + bindings
 │       ├── modules.json      # embedded subsystems and drivers catalog
 │       └── releases.json     # generated: supported releases & LTS markers
 ├── scripts/

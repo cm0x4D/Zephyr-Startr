@@ -1,3 +1,4 @@
+import { overlayFileName } from './devicetree';
 import JSZip from 'jszip';
 import type { Board, GeneratedFile, Module, ProjectConfig, Release } from '../types';
 
@@ -1224,6 +1225,16 @@ export function generateAllFiles(
     content: generateCMakeLists(config),
     language: 'cmake',
   });
+
+  const overlay = config.dtsOverlay?.trim();
+  if (overlay && board) {
+    files.push({
+      path: `${prefix}${overlayFileName(board)}`,
+      name: overlayFileName(board).split('/').pop()!,
+      content: `${overlay}\n`,
+      language: 'text',
+    });
+  }
 
   files.push({
     path: `${prefix}prj.conf`,

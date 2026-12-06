@@ -13,6 +13,7 @@ import { decodeProjectState, encodeProjectState } from './utils/urlState';
 import { Header } from './components/Header';
 import { ProjectSettings } from './components/ProjectSettings';
 import { Dependencies } from './components/Dependencies';
+import { DtsPanel } from './components/DtsPanel';
 import { KconfigEditor } from './components/KconfigEditor';
 import { BoardModal } from './components/BoardModal';
 import { FileExplorerModal } from './components/FileExplorerModal';
@@ -77,6 +78,7 @@ const DEFAULT_CONFIG: ProjectConfig = {
   customKconfig: [],
   moduleOptions: {},
   workspaceType: 'standalone',
+  dtsOverlay: '',
 };
 
 const LANG_MODULE_IDS = ['lang-c', 'lang-cpp', 'lang-rust'];
@@ -475,6 +477,14 @@ export const App: React.FC = () => {
             wizardKconfig={wizardKconfig}
             customKconfig={config.customKconfig}
             onChangeCustomKconfig={(custom) => handleChangeConfig({ customKconfig: custom })}
+          />
+
+          <DtsPanel
+            key={`dts-${resetCounter}`}
+            version={config.zephyrVersion}
+            board={currentBoard}
+            value={config.dtsOverlay}
+            onChange={(dtsOverlay) => handleChangeConfig({ dtsOverlay })}
           />
         </div>
       </main>
