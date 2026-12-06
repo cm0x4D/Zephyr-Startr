@@ -14,6 +14,7 @@
  * Set GITHUB_TOKEN to avoid the unauthenticated GitHub API rate limit.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -23,12 +24,23 @@ import { load as loadYamlText } from 'js-yaml';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = join(ROOT, 'public', 'data');
 const BOARDS_DIR = join(DATA_DIR, 'boards');
+const KCONFIG_DIR = join(DATA_DIR, 'kconfig');
+// Raw kconfig.json downloads (10-17 MB each), kept out of public/
+const RAW_CACHE_DIR = join(ROOT, 'node_modules', '.cache', 'zephyr-startr');
+const MODULES_FILE = join(DATA_DIR, 'modules.json');
 const REPO = 'zephyrproject-rtos/zephyr';
 const FORCE = process.argv.includes('--force');
 const MAIN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-const LTS_RE = /^v?3\.7\./; // Supported LTS series (older LTS lines predate hardware model v2 and are EOL)
-const MIN_MAJOR = 4;
+// Zephyr release policy (https://docs.zephyrproject.org/latest/releases/index.html):
+// stable releases are supported for two release cycles, LTS releases for ~5 years.
+// LTS3 = 3.7, LTS4 = 4.6 (planned 2027-04), LTS5 = 5.4 (planned 2029-10).
+const LTS_SERIES = new Set(['3.7', '4.6', '5.4']);
+const SUPPORTED_STABLE_SERIES = 2;
+const LTS_SUPPORT_MS = 5 * 365.25 * 24 * 60 * 60 * 1000;
+// Older releases are still listed (greyed out, marked EOL / superseded) back to the first release using
+// hardware model v2 board names: 3.7.
+const OLDEST_LISTED_SERIES = [3, 7];
 
 // Boards highlighted in the picker
 const POPULAR = new Set([
@@ -63,21 +75,50 @@ async function fetchReleases() {
     all.push(...data);
     if (data.length < 100) break;
   }
-  const releases = all
-    .filter((r) => !r.draft && !r.prerelease && parseSemver(r.tag_name))
-    .filter((r) => parseSemver(r.tag_name)[0] >= MIN_MAJOR || LTS_RE.test(r.tag_name))
-    .map((r) => ({
-      tag: r.tag_name,
-      name: (r.name || `Zephyr ${r.tag_name}`).trim(),
-      lts: LTS_RE.test(r.tag_name),
-      publishedAt: r.published_at,
-    }))
-    .sort((a, b) => {
-      const [x, y] = [parseSemver(a.tag), parseSemver(b.tag)];
-      return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
+  return [{ tag: 'main', name: 'Zephyr main (Development)', isBranch: true }, ...classifyReleases(all)];
+}
+
+/**
+ * Lists every release from 3.7 on and classifies it:
+ *  - supported: latest patch of the most recent series, or of an LTS series within its support window
+ *  - superseded: an older patch of a supported series (`supersededBy` names the current patch)
+ *  - eol: any release of a series that is no longer supported
+ */
+function classifyReleases(all, now = Date.now()) {
+  const series = new Map(); // "4.5" -> { key, version, releases[], firstPublished }
+  for (const r of all) {
+    const v = !r.draft && !r.prerelease && parseSemver(r.tag_name);
+    if (!v) continue;
+    if (v[0] < OLDEST_LISTED_SERIES[0] || (v[0] === OLDEST_LISTED_SERIES[0] && v[1] < OLDEST_LISTED_SERIES[1])) continue;
+    const key = `${v[0]}.${v[1]}`;
+    const entry = series.get(key) || { key, version: v, releases: [], firstPublished: Infinity };
+    entry.releases.push(r);
+    entry.firstPublished = Math.min(entry.firstPublished, Date.parse(r.published_at));
+    series.set(key, entry);
+  }
+  const ordered = Array.from(series.values()).sort(
+    (a, b) => b.version[0] - a.version[0] || b.version[1] - a.version[1]
+  );
+
+  const releases = [];
+  ordered.forEach((s, i) => {
+    const supported = i < SUPPORTED_STABLE_SERIES || (LTS_SERIES.has(s.key) && now - s.firstPublished < LTS_SUPPORT_MS);
+    const patches = s.releases.sort((a, b) => parseSemver(b.tag_name)[2] - parseSemver(a.tag_name)[2]);
+    patches.forEach((r, p) => {
+      const release = {
+        tag: r.tag_name,
+        name: (r.name || `Zephyr ${r.tag_name}`).trim(),
+        lts: LTS_SERIES.has(s.key),
+        publishedAt: r.published_at,
+      };
+      if (!supported) release.eol = true;
+      else if (p > 0) release.supersededBy = patches[0].tag_name;
+      releases.push(release);
     });
-  if (releases.length > 0) releases[0].isLatest = true;
-  return [{ tag: 'main', name: 'Zephyr main (Development)', isBranch: true }, ...releases];
+  });
+  const latest = releases.find((r) => !r.eol && !r.supersededBy);
+  if (latest) latest.isLatest = true;
+  return releases;
 }
 
 function git(args, cwd) {
@@ -260,6 +301,152 @@ function buildBoards(src) {
     .sort((a, b) => Number(!!b.popular) - Number(!!a.popular) || a.name.localeCompare(b.name));
 }
 
+// ---------------------------------------------------------------------------
+// Kconfig: per-release option subtrees of the catalog modules
+// ---------------------------------------------------------------------------
+
+const KCONFIG_TYPES = { bool: 'b', int: 'i', hex: 'h', string: 's', tristate: 'b' };
+const HELP_MAX = 600;
+
+/** The docs publish the Kconfig database of every release as kconfig.json. */
+async function loadRawKconfig(tag) {
+  mkdirSync(RAW_CACHE_DIR, { recursive: true });
+  const file = join(RAW_CACHE_DIR, `kconfig-${tag}.json`);
+  if (isFresh(file, tag)) return JSON.parse(readFileSync(file, 'utf8'));
+  const docsVersion = tag === 'main' ? 'latest' : tag.replace(/^v/, '');
+  const res = await fetch(`https://docs.zephyrproject.org/${docsVersion}/kconfig.json`);
+  if (!res.ok) throw new Error(`kconfig.json for ${tag}: ${res.status} ${res.statusText}`);
+  const text = await res.text();
+  writeFileSync(file, text);
+  return JSON.parse(text);
+}
+
+/** kconfig.json embeds links and (partly unterminated) HTML entities in expressions. */
+function plain(html) {
+  return (html || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;?/g, '<')
+    .replace(/&gt;?/g, '>')
+    .replace(/&amp;?/g, '&')
+    .replace(/&quot;?/g, '"')
+    .trim();
+}
+
+const symbolRefs = (expr) => new Set(expr.match(/CONFIG_[A-Za-z0-9_]+/g) || []);
+
+/**
+ * A module's options: everything nested in its root option's menu, plus options next to the root that
+ * depend on it (for roots that are a plain `config` instead of a `menuconfig`).
+ */
+function moduleSubtree(root, symbols, extraMenus = []) {
+  const menus = [`${root.menupath} > ${root.prompt}`, ...extraMenus];
+  return symbols.filter((s) => {
+    if (!s.prompt || s.name === root.name) return false;
+    if (menus.some((m) => s.menupath === m || s.menupath.startsWith(`${m} > `))) return true;
+    return s.menupath === root.menupath && symbolRefs(plain(s.dependencies)).has(root.name);
+  });
+}
+
+function compactSymbol(s) {
+  const out = { p: s.prompt, t: KCONFIG_TYPES[s.type] || 's', m: s.menupath };
+  const help = (s.help || '').trim();
+  if (help) out.h = help.length > HELP_MAX ? `${help.slice(0, HELP_MAX).trimEnd()}…` : help;
+  const dep = plain(s.dependencies);
+  if (dep) out.dep = dep;
+  if (/\bDT_HAS_\w+_ENABLED\b/.test(dep)) out.dt = 1;
+  const defaults = (s.defaults || []).map(plain).filter(Boolean);
+  if (defaults.length) out.d = defaults;
+  if (s.ranges?.length) out.r = plain(s.ranges[0]);
+  if (s.choices?.length) out.c = s.choices.map(plain);
+  return out;
+}
+
+/**
+ * Returns a small per-release index (module availability, unknown options) and, per module, its option
+ * subtree. Releases up to 4.0 publish a bare symbol list, later ones `{ zephyr_version, symbols }`.
+ */
+function buildKconfig(raw, modules) {
+  const symbols = Array.isArray(raw) ? raw : raw.symbols;
+  const byName = new Map(symbols.map((s) => [s.name, s]));
+  const index = { modules: {} };
+  const files = {};
+
+  for (const mod of modules) {
+    // Language settings are written by the generator itself; CONFIG_RUST is not in the docs database
+    // because the docs build does not include the optional zephyr-lang-rust module.
+    if (mod.category === 'Programming Languages') continue;
+    const missing = mod.kconfig.map((k) => k.split('=')[0]).filter((name) => !byName.has(name));
+    const root = mod.kconfigRoot ? byName.get(mod.kconfigRoot) : undefined;
+    const entry = { available: !mod.kconfigRoot || Boolean(root) };
+    if (missing.length) entry.missing = missing;
+    if (root) {
+      const options = moduleSubtree(root, symbols, mod.kconfigMenus).sort(
+        (a, b) => a.menupath.localeCompare(b.menupath) || a.filename.localeCompare(b.filename) || a.linenr - b.linenr
+      );
+      entry.options = options.length;
+      files[mod.id] = {
+        root: root.name,
+        menus: [`${root.menupath} > ${root.prompt}`, ...(mod.kconfigMenus || [])],
+        options: options.map((s) => s.name),
+        symbols: Object.fromEntries([root, ...options].map((s) => [s.name, compactSymbol(s)])),
+      };
+    }
+    index.modules[mod.id] = entry;
+  }
+  return { index, files };
+}
+
+const catalogHash = () => createHash('sha256').update(readFileSync(MODULES_FILE)).digest('hex').slice(0, 16);
+
+/** public/data/kconfig/<tag>/index.json + one <module>.json per module, loaded on demand by the app. */
+async function generateKconfig(releases) {
+  mkdirSync(KCONFIG_DIR, { recursive: true });
+  const modules = JSON.parse(readFileSync(MODULES_FILE, 'utf8'));
+  const hash = catalogHash();
+  const problems = [];
+
+  for (const rel of releases) {
+    const dir = join(KCONFIG_DIR, rel.tag);
+    const indexFile = join(dir, 'index.json');
+    let index = null;
+    if (isFresh(indexFile, rel.tag)) {
+      index = JSON.parse(readFileSync(indexFile, 'utf8'));
+      if (index.catalog !== hash) index = null; // modules.json changed since
+    }
+    if (!index) {
+      const built = buildKconfig(await loadRawKconfig(rel.tag), modules);
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      index = { catalog: hash, ...built.index };
+      writeFileSync(indexFile, JSON.stringify(index));
+      let bytes = 0;
+      for (const [id, data] of Object.entries(built.files)) {
+        const json = JSON.stringify(data);
+        bytes += json.length;
+        writeFileSync(join(dir, `${id}.json`), json);
+      }
+      console.log(`  ${rel.tag}: kconfig for ${Object.keys(built.files).length} modules (${(bytes / 1024).toFixed(0)} KiB)`);
+    }
+    for (const [id, m] of Object.entries(index.modules)) {
+      if (m.missing?.length) problems.push({ tag: rel.tag, id, missing: m.missing });
+    }
+  }
+
+  for (const f of readdirSync(KCONFIG_DIR)) {
+    if (!releases.some((r) => r.tag === f)) rmSync(join(KCONFIG_DIR, f), { recursive: true, force: true });
+  }
+
+  // The catalog must be valid for the latest release; other releases just skip unknown options.
+  const latest = releases.find((r) => r.isLatest)?.tag;
+  const blocking = problems.filter((p) => p.tag === latest);
+  for (const p of problems) {
+    console.warn(`  ${p.tag === latest ? 'ERROR' : 'note '} ${p.tag} module "${p.id}": unknown ${p.missing.join(', ')}`);
+  }
+  if (blocking.length) {
+    throw new Error(`modules.json uses Kconfig options that do not exist in ${latest} (see above)`);
+  }
+}
+
 function isFresh(file, tag) {
   if (FORCE || !existsSync(file)) return false;
   return tag !== 'main' || Date.now() - statSync(file).mtimeMs < MAIN_MAX_AGE_MS;
@@ -297,6 +484,8 @@ async function main() {
   // Remove board files of releases that are no longer listed
   const keep = new Set(releases.flatMap((r) => [`${r.tag}.json`, `${r.tag}.meta.json`]));
   for (const f of readdirSync(BOARDS_DIR)) if (!keep.has(f)) rmSync(join(BOARDS_DIR, f));
+
+  await generateKconfig(releases);
 
   writeFileSync(join(DATA_DIR, 'releases.json'), JSON.stringify(releases, null, 2) + '\n');
   console.log('Wrote public/data/releases.json');

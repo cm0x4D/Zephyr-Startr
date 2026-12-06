@@ -1,3 +1,5 @@
+import type { LucideIcon } from 'lucide-react';
+
 export interface Board {
   id: string;
   name: string;
@@ -30,6 +32,10 @@ export interface Module {
   westModules?: string[];
   tags: string[];
   includes?: string[];
+  /** Kconfig option whose menu holds this module's options */
+  kconfigRoot?: string;
+  /** Further Kconfig menus that belong to the module (e.g. its drivers) */
+  kconfigMenus?: string[];
   mainInit?: string;
   defaultSelected?: boolean;
 }
@@ -41,6 +47,10 @@ export interface Release {
   isBranch?: boolean;
   isLatest?: boolean;
   publishedAt?: string;
+  /** Release series no longer supported upstream */
+  eol?: boolean;
+  /** Older patch release of a supported series; names the current patch */
+  supersededBy?: string;
   boardCount?: number;
   /** zephyr-lang-rust revision pinned by this release's optional manifest */
   rustRevision?: string;
@@ -50,6 +60,7 @@ export interface ProjectTemplate {
   id: string;
   name: string;
   description: string;
+  icon?: LucideIcon;
   recommendedModules: string[];
 }
 
@@ -64,6 +75,8 @@ export interface ProjectConfig {
   language: Language;
   selectedModuleIds: string[];
   customKconfig: string[];
+  /** Per module: Kconfig options changed in the options tree (CONFIG_NAME -> prj.conf value) */
+  moduleOptions: Record<string, Record<string, string>>;
   workspaceType: WorkspaceType;
 }
 

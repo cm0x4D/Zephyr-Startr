@@ -1,11 +1,8 @@
 import React from 'react';
-import { Download, FolderTree, Share2, RotateCcw } from 'lucide-react';
-import type { Board, ProjectConfig } from '../types';
+import { Download, FolderTree, MoreHorizontal, RotateCcw, Share2 } from 'lucide-react';
+import { Menu } from './Menu';
 
 interface ActionBarProps {
-  config: ProjectConfig;
-  board?: Board;
-  selectedModulesCount: number;
   onGenerate: () => void;
   onExplore: () => void;
   onShare: () => void;
@@ -13,83 +10,41 @@ interface ActionBarProps {
   isGenerating: boolean;
 }
 
-export const ActionBar: React.FC<ActionBarProps> = ({
-  config,
-  board,
-  selectedModulesCount,
-  onGenerate,
-  onExplore,
-  onShare,
-  onReset,
-  isGenerating,
-}) => {
+export const ActionBar: React.FC<ActionBarProps> = ({ onGenerate, onExplore, onShare, onReset, isGenerating }) => {
   return (
     <footer className="action-bar">
       <div className="action-bar-container">
-        {/* Left: Summary info */}
-        <div className="action-summary">
-          <div className="summary-app-info">
-            <span className="summary-name">{config.name}</span>
-            <span className="summary-dot">•</span>
-            <span className="summary-board" title={config.boardId}>
-              {board ? board.name : config.boardId}
-            </span>
-            <span className="summary-dot">•</span>
-            <span className="summary-version">{config.zephyrVersion}</span>
-            <span className="summary-dot">•</span>
-            <span className="summary-modules">{selectedModulesCount} modules</span>
-            <span className="summary-dot">•</span>
-            <span className="summary-type">
-              {config.workspaceType === 'application' ? 'App only' : 'Workspace'}
-            </span>
-          </div>
-        </div>
+        <Menu
+          placement="up"
+          triggerClassName="action-btn btn-secondary"
+          triggerTitle="More actions"
+          trigger={<MoreHorizontal className="icon-xs" />}
+          items={[
+            { label: 'Copy share link', icon: <Share2 className="icon-xs" />, onSelect: onShare },
+            { label: 'Reset to defaults', icon: <RotateCcw className="icon-xs" />, onSelect: onReset },
+          ]}
+        />
 
-        {/* Right: Action Buttons */}
-        <div className="action-buttons">
-          <button
-            type="button"
-            className="action-btn btn-secondary"
-            onClick={onReset}
-            title="Reset configuration to default"
-          >
-            <RotateCcw className="icon-xs" />
-            <span className="btn-label">Reset</span>
-          </button>
+        <button
+          type="button"
+          className="action-btn btn-secondary"
+          onClick={onExplore}
+          title="Preview the generated files (Ctrl + Space)"
+        >
+          <FolderTree className="icon-xs" />
+          <span>Preview files</span>
+        </button>
 
-          <button
-            type="button"
-            className="action-btn btn-secondary"
-            onClick={onShare}
-            title="Share configuration via URL"
-          >
-            <Share2 className="icon-xs" />
-            <span className="btn-label">Share</span>
-          </button>
-
-          <button
-            type="button"
-            className="action-btn btn-dark"
-            onClick={onExplore}
-            title="Explore workspace files (Ctrl + Space)"
-          >
-            <FolderTree className="icon-xs text-accent" />
-            <span className="btn-label">Explore</span>
-            <kbd className="key-hint">Ctrl + Space</kbd>
-          </button>
-
-          <button
-            type="button"
-            className="action-btn btn-primary generate-btn"
-            onClick={onGenerate}
-            disabled={isGenerating}
-            title="Generate & download West workspace zip (Ctrl + Enter)"
-          >
-            <Download className={`icon-sm ${isGenerating ? 'spin' : ''}`} />
-            <span className="btn-label">Generate Project</span>
-            <kbd className="key-hint primary-hint">Ctrl + ⏎</kbd>
-          </button>
-        </div>
+        <button
+          type="button"
+          className="action-btn btn-primary generate-btn"
+          onClick={onGenerate}
+          disabled={isGenerating}
+          title="Download the project as .zip (Ctrl + Enter)"
+        >
+          <Download className={`icon-sm ${isGenerating ? 'spin' : ''}`} />
+          <span>Download .zip</span>
+        </button>
       </div>
     </footer>
   );

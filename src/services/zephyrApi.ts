@@ -55,17 +55,12 @@ export function compareSemverDesc(a: string, b: string): number {
   return patchB - patchA;
 }
 
-// Supported LTS series (older LTS lines predate hardware model v2 and are end-of-life)
-const LTS_TAG_RE = /^v?3\.7\./;
-const MIN_MAJOR = 4;
-const RELEASES_CACHE_KEY = 'zephyr_startr_cached_releases';
+// LTS3 = 3.7, LTS4 = 4.6 (planned), LTS5 = 5.4 (planned). Keep in sync with scripts/generate-data.mjs.
+const LTS_TAG_RE = /^v?(3\.7|4\.6|5\.4)\./;
+const RELEASES_CACHE_KEY = 'zephyr_startr_cached_releases_v2';
 
-/** Releases offered by the app: >= 4.0 plus supported LTS, no release candidates. */
-export function isSupportedRelease(tag: string): boolean {
-  if (tag === 'main') return true;
-  if (!/^v?\d+\.\d+\.\d+$/.test(tag)) return false;
-  return parseSemver(tag)[0] >= MIN_MAJOR || LTS_TAG_RE.test(tag);
-}
+const seriesOf = (tag: string) => parseSemver(tag).slice(0, 2).join('.');
+const isReleaseTag = (tag: string) => /^v?\d+\.\d+\.\d+$/.test(tag);
 
 async function fetchBundledReleases(): Promise<Release[]> {
   try {
@@ -99,22 +94,48 @@ export async function fetchReleases(): Promise<{
     if (res.ok) {
       const data: { tag_name?: string; name?: string; published_at?: string; draft?: boolean; prerelease?: boolean }[] =
         await res.json();
-      const tagReleases: Release[] = data
-        .filter((r) => r.tag_name && !r.draft && !r.prerelease && isSupportedRelease(r.tag_name))
-        .map((r) => ({
-          ...bundledByTag.get(r.tag_name!),
-          tag: r.tag_name!,
-          name: (r.name || `Zephyr ${r.tag_name}`).trim(),
-          lts: LTS_TAG_RE.test(r.tag_name!),
-          publishedAt: r.published_at,
-          isLatest: false,
-        }));
-      // Keep bundled releases that fell off the first API page (e.g. older LTS patch releases)
-      for (const r of bundled) {
-        if (!r.isBranch && !tagReleases.some((t) => t.tag === r.tag)) tagReleases.push({ ...r, isLatest: false });
+      // The bundled list (generated at build time) decides which releases are supported. The live list only
+      // adds releases published after the last data build, and updates names / dates.
+      const bundledTags = bundled.filter((r) => !r.isBranch);
+      const newestBundled = bundledTags[0]?.tag;
+      const live = data.filter((r) => r.tag_name && !r.draft && !r.prerelease && isReleaseTag(r.tag_name));
+      const liveByTag = new Map(live.map((r) => [r.tag_name!, r]));
+
+      // Releases published after the data build: a new series, or a new patch of a supported series
+      const bundledTagSet = new Set(bundledTags.map((r) => r.tag));
+      const supportedSeries = new Set(bundledTags.filter((r) => !r.eol).map((r) => seriesOf(r.tag)));
+      const newer = new Map<string, Release>(); // series -> latest such patch
+      for (const r of live) {
+        const tag = r.tag_name!;
+        if (bundledTagSet.has(tag)) continue;
+        const isNewSeries = !newestBundled || compareSemverDesc(tag, newestBundled) < 0;
+        if (!isNewSeries && !supportedSeries.has(seriesOf(tag))) continue;
+        const prev = newer.get(seriesOf(tag));
+        if (!prev || compareSemverDesc(tag, prev.tag) < 0) {
+          newer.set(seriesOf(tag), {
+            tag,
+            name: (r.name || `Zephyr ${tag}`).trim(),
+            lts: LTS_TAG_RE.test(tag),
+            publishedAt: r.published_at,
+          });
+        }
       }
-      tagReleases.sort((a, b) => compareSemverDesc(a.tag, b.tag));
-      if (tagReleases.length > 0) tagReleases[0].isLatest = true;
+
+      // A newer patch supersedes the bundled releases of its series
+      const tagReleases: Release[] = [
+        ...newer.values(),
+        ...bundledTags.map((r) => {
+          const l = liveByTag.get(r.tag);
+          const updated = l ? { ...r, name: (l.name || r.name).trim(), publishedAt: l.published_at } : { ...r };
+          const newerPatch = newer.get(seriesOf(r.tag));
+          if (newerPatch && !r.eol) updated.supersededBy = newerPatch.tag;
+          return updated;
+        }),
+      ]
+        .map((r) => ({ ...r, isLatest: false }))
+        .sort((a, b) => compareSemverDesc(a.tag, b.tag));
+      const latest = tagReleases.find((r) => !r.eol && !r.supersededBy);
+      if (latest) latest.isLatest = true;
 
       const releases: Release[] = [
         bundledByTag.get('main') || { tag: 'main', name: 'Zephyr main (Development)', isBranch: true },
@@ -134,7 +155,7 @@ export async function fetchReleases(): Promise<{
   try {
     const cached = localStorage.getItem(RELEASES_CACHE_KEY);
     if (cached) {
-      const parsed: Release[] = JSON.parse(cached).filter((r: Release) => isSupportedRelease(r.tag));
+      const parsed: Release[] = JSON.parse(cached);
       if (parsed.length > 1) return { releases: parsed, source: 'cached' };
     }
   } catch {
@@ -150,7 +171,10 @@ const boardsCache = new Map<string, Board[]>();
  * Loads the board list generated for a Zephyr release. Releases newer than the last data build
  * fall back to the `main` list (`fallbackFrom` tells the caller).
  */
-export async function fetchBoards(version: string): Promise<{ boards: Board[]; version: string; fallbackFrom?: string }> {
+export async function fetchBoards(
+  version: string,
+  releases: Release[] = []
+): Promise<{ boards: Board[]; version: string; fallbackFrom?: string }> {
   const load = async (tag: string): Promise<Board[] | null> => {
     const cached = boardsCache.get(tag);
     if (cached) return cached;
@@ -167,6 +191,12 @@ export async function fetchBoards(version: string): Promise<{ boards: Board[]; v
 
   const boards = await load(version);
   if (boards) return { boards, version };
+  // e.g. a URL pinned to v4.4.1: use the supported patch release of the same series
+  if (isReleaseTag(version)) {
+    const sibling = releases.find((r) => !r.isBranch && seriesOf(r.tag) === seriesOf(version));
+    const siblingBoards = sibling && (await load(sibling.tag));
+    if (sibling && siblingBoards) return { boards: siblingBoards, version: sibling.tag, fallbackFrom: version };
+  }
   const fallback = await load('main');
   return { boards: fallback || [], version: 'main', fallbackFrom: version };
 }

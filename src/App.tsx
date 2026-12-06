@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import type { Board, GeneratedFile, Module, ProjectConfig, ProjectTemplate, Release } from './types';
 import { fetchBoards, fetchModules, fetchReleases, findBoard } from './services/zephyrApi';
+import { fetchKconfigIndex, parseKconfigLines, type KconfigIndex } from './services/kconfig';
 import { downloadProjectZip, generateAllFiles } from './services/generator';
 import { decodeProjectState, encodeProjectState } from './utils/urlState';
 import { Header } from './components/Header';
@@ -12,7 +13,7 @@ import { FileExplorerModal } from './components/FileExplorerModal';
 import { ActionBar } from './components/ActionBar';
 import { ApiTokenModal } from './components/ApiTokenModal';
 import { Toast, type ToastMessage } from './components/Toast';
-import { Terminal } from 'lucide-react';
+import { Bluetooth, CloudUpload, Hand, Lightbulb, SquareTerminal, Thermometer } from 'lucide-react';
 import './App.css';
 
 const DEFAULT_TEMPLATES: ProjectTemplate[] = [
@@ -20,36 +21,42 @@ const DEFAULT_TEMPLATES: ProjectTemplate[] = [
     id: 'blinky',
     name: 'Blinky / Status LED',
     description: 'Toggles status LED on GPIO pin using Devicetree alias led0',
+    icon: Lightbulb,
     recommendedModules: ['gpio', 'logging', 'console'],
   },
   {
     id: 'minimal',
     name: 'Minimal Hello World',
     description: 'Barebones skeleton with printk output and kernel uptime loop',
+    icon: Hand,
     recommendedModules: ['console', 'logging'],
   },
   {
     id: 'bluetooth',
     name: 'Bluetooth LE Peripheral',
     description: 'BLE host stack with peripheral advertising and dynamic GATT',
+    icon: Bluetooth,
     recommendedModules: ['bluetooth', 'logging', 'console'],
   },
   {
     id: 'shell',
     name: 'Interactive Shell',
     description: 'Command line interface over UART for live inspection and commands',
+    icon: SquareTerminal,
     recommendedModules: ['shell', 'logging', 'console'],
   },
   {
     id: 'sensor',
     name: 'Sensor Subsystem',
     description: 'Unified sensor API reading channels via I2C/SPI bus',
+    icon: Thermometer,
     recommendedModules: ['sensor', 'i2c', 'logging', 'console'],
   },
   {
     id: 'iot',
     name: 'IoT Network Client',
     description: 'Wi-Fi, BSD sockets, HTTP client, and MQTT telemetry',
+    icon: CloudUpload,
     recommendedModules: ['networking', 'wifi', 'mqtt', 'http', 'logging', 'console'],
   },
 ];
@@ -62,6 +69,7 @@ const DEFAULT_CONFIG: ProjectConfig = {
   language: 'c',
   selectedModuleIds: ['lang-c', 'logging', 'console', 'gpio'],
   customKconfig: [],
+  moduleOptions: {},
   workspaceType: 'standalone',
 };
 
@@ -106,9 +114,7 @@ export const App: React.FC = () => {
   const [modules, setModules] = useState<Module[]>([]);
   const [releases, setReleases] = useState<Release[]>([]);
 
-  const [apiSource, setApiSource] = useState<'api' | 'cached' | 'bundled'>('bundled');
   const [rateLimitRemaining, setRateLimitRemaining] = useState<number | undefined>();
-  const [rateLimitLimit, setRateLimitLimit] = useState<number | undefined>();
   const [resetCounter, setResetCounter] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -135,9 +141,7 @@ export const App: React.FC = () => {
 
   const applyReleases = useCallback((relsRes: Awaited<ReturnType<typeof fetchReleases>>) => {
     setReleases(relsRes.releases);
-    setApiSource(relsRes.source);
     setRateLimitRemaining(relsRes.rateLimitRemaining);
-    setRateLimitLimit(relsRes.rateLimitLimit);
     if (relsRes.releases.length > 1 && !VERSION_PINNED_BY_URL) {
       const latest = relsRes.releases.find((r) => r.isLatest) || relsRes.releases[1];
       if (latest) {
@@ -180,22 +184,34 @@ export const App: React.FC = () => {
   const [boardsVersion, setBoardsVersion] = useState<string>('');
   useEffect(() => {
     let ignore = false;
-    fetchBoards(config.zephyrVersion).then((res) => {
+    fetchBoards(config.zephyrVersion, releases).then((res) => {
       if (ignore) return;
       setBoards(res.boards);
       setBoardsVersion(config.zephyrVersion);
       if (res.fallbackFrom) {
-        addToast(`No board list for ${res.fallbackFrom} yet — showing boards from main.`, 'warning');
+        addToast(`No board list for ${res.fallbackFrom} — showing the boards of ${res.version}.`, 'warning');
       }
     });
     return () => {
       ignore = true;
     };
-  }, [config.zephyrVersion, addToast]);
+  }, [config.zephyrVersion, releases, addToast]);
 
   // Active board object
   const currentBoard = useMemo(() => findBoard(boards, config.boardId), [boards, config.boardId]);
   const boardMissing = boards.length > 0 && boardsVersion === config.zephyrVersion && !currentBoard;
+
+  // Kconfig availability of the catalog modules in the selected release
+  const [kconfigIndex, setKconfigIndex] = useState<KconfigIndex | null>(null);
+  useEffect(() => {
+    let ignore = false;
+    fetchKconfigIndex(config.zephyrVersion).then((idx) => {
+      if (!ignore) setKconfigIndex(idx);
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [config.zephyrVersion]);
 
   const currentRelease = useMemo(
     () => releases.find((r) => r.tag === config.zephyrVersion),
@@ -208,6 +224,26 @@ export const App: React.FC = () => {
     return modules.filter((m) => set.has(m.id));
   }, [modules, config.selectedModuleIds]);
 
+  // What the project sets, for evaluating option dependencies in the options tree
+  const knownValues = useMemo(() => {
+    const values = parseKconfigLines([...selectedModules.flatMap((m) => m.kconfig), ...config.customKconfig]);
+    for (const m of selectedModules) {
+      for (const [sym, v] of Object.entries(config.moduleOptions[m.id] ?? {})) values.set(sym, v);
+    }
+    return values;
+  }, [selectedModules, config.customKconfig, config.moduleOptions]);
+
+  const handleSetModuleOption = useCallback((moduleId: string, symbol: string, value: string | undefined) => {
+    setConfig((prev) => {
+      const current = { ...(prev.moduleOptions[moduleId] ?? {}) };
+      if (value === undefined) delete current[symbol];
+      else current[symbol] = value;
+      const moduleOptions = { ...prev.moduleOptions, [moduleId]: current };
+      if (Object.keys(current).length === 0) delete moduleOptions[moduleId];
+      return { ...prev, moduleOptions };
+    });
+  }, []);
+
   // Config used for generation: never produce an empty project / archive name
   const effectiveConfig = useMemo<ProjectConfig>(
     () => (config.name.trim() ? config : { ...config, name: DEFAULT_CONFIG.name }),
@@ -216,8 +252,8 @@ export const App: React.FC = () => {
 
   // Generated files preview
   const generatedFiles: GeneratedFile[] = useMemo(() => {
-    return generateAllFiles(effectiveConfig, selectedModules, currentBoard, currentRelease);
-  }, [effectiveConfig, selectedModules, currentBoard, currentRelease]);
+    return generateAllFiles(effectiveConfig, selectedModules, currentBoard, currentRelease, kconfigIndex ?? undefined);
+  }, [effectiveConfig, selectedModules, currentBoard, currentRelease, kconfigIndex]);
 
   // Handle configuration changes
   const handleChangeConfig = useCallback((updates: Partial<ProjectConfig>) => {
@@ -252,10 +288,11 @@ export const App: React.FC = () => {
       const dependents = modules.filter(
         (m) => m.id !== moduleId && config.selectedModuleIds.includes(m.id) && m.dependencies?.includes(moduleId)
       );
-      setConfig((prev) => ({
-        ...prev,
-        selectedModuleIds: prev.selectedModuleIds.filter((id) => id !== moduleId),
-      }));
+      setConfig((prev) => {
+        const moduleOptions = { ...prev.moduleOptions };
+        delete moduleOptions[moduleId];
+        return { ...prev, moduleOptions, selectedModuleIds: prev.selectedModuleIds.filter((id) => id !== moduleId) };
+      });
       if (dependents.length > 0) {
         addToast(
           `${moduleName(moduleId)} is required by ${dependents.map((m) => m.name).join(', ')}`,
@@ -313,7 +350,7 @@ export const App: React.FC = () => {
   const handleGenerate = useCallback(async () => {
     setIsGenerating(true);
     try {
-      await downloadProjectZip(effectiveConfig, selectedModules, currentBoard, currentRelease);
+      await downloadProjectZip(effectiveConfig, selectedModules, currentBoard, currentRelease, kconfigIndex ?? undefined);
       addToast(`Workspace archive "${effectiveConfig.name}.zip" successfully generated!`, 'success');
     } catch (err) {
       console.error('Error generating workspace zip:', err);
@@ -321,7 +358,7 @@ export const App: React.FC = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [effectiveConfig, selectedModules, currentBoard, currentRelease, addToast]);
+  }, [effectiveConfig, selectedModules, currentBoard, currentRelease, kconfigIndex, addToast]);
 
   const handleExplore = useCallback(() => {
     setIsExplorerOpen(true);
@@ -369,75 +406,47 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-root">
-      {/* Top Navbar */}
       <Header
-        currentRelease={currentRelease}
-        boardsCount={boards.length}
-        apiSource={apiSource}
         rateLimitRemaining={rateLimitRemaining}
-        rateLimitLimit={rateLimitLimit}
         onOpenTokenModal={() => setIsTokenModalOpen(true)}
         onRefreshOnline={refreshResources}
         isRefreshing={isRefreshing}
       />
 
-      {/* Main Content Area */}
       <main className="main-content">
-        <div className="workspace-container">
-          {/* Quick Info Banner */}
-          <div className="info-banner">
-            <div className="banner-icon-col">
-              <Terminal className="icon-sm text-accent" />
-            </div>
-            <div className="banner-text-col">
-              <strong>All-Inclusive West Manifests with Shallow Clones:</strong> Zephyr-Startr lists all upstream Zephyr modules in{' '}
-              <code>name-allowlist</code>, actively enabling only the required HAL for{' '}
-              <span className="text-light font-bold">
-                {currentBoard ? currentBoard.name : config.boardId}
-              </span>
-              , {config.language === 'cpp' ? 'C++17' : (config.language === 'rust' ? 'Embedded Rust' : 'C')} support, and your enabled subsystems while commenting out unused repositories. Use{' '}
-              <code>west update -n</code> for fast, shallow git clones.
-            </div>
-          </div>
+        <div className="panels-flow">
+          <ProjectSettings
+            config={config}
+            releases={releases}
+            currentBoard={currentBoard}
+            boardMissing={boardMissing}
+            templates={DEFAULT_TEMPLATES}
+            onChangeConfig={handleChangeConfig}
+            onSelectTemplate={handleSelectTemplate}
+            onOpenBoardModal={() => setIsBoardModalOpen(true)}
+          />
 
-          <div className="panels-flow">
-            {/* 1. Project Settings: Name, Zephyr Release, Target Board, and Sample / Template Presets */}
-            <ProjectSettings
-              config={config}
-              releases={releases}
-              currentBoard={currentBoard}
-              boards={boards}
-              boardMissing={boardMissing}
-              templates={DEFAULT_TEMPLATES}
-              onChangeConfig={handleChangeConfig}
-              onSelectTemplate={handleSelectTemplate}
-              onOpenBoardModal={() => setIsBoardModalOpen(true)}
-            />
+          <Dependencies
+            modules={modules}
+            selectedModuleIds={config.selectedModuleIds}
+            zephyrVersion={config.zephyrVersion}
+            kconfigIndex={kconfigIndex}
+            moduleOptions={config.moduleOptions}
+            knownValues={knownValues}
+            onSetOption={handleSetModuleOption}
+            onToggleModule={handleToggleModule}
+            onRemoveModule={handleRemoveModule}
+          />
 
-            {/* 2. Modules & Dependencies: Full Available Width */}
-            <Dependencies
-              modules={modules}
-              selectedModuleIds={config.selectedModuleIds}
-              onToggleModule={handleToggleModule}
-              onRemoveModule={handleRemoveModule}
-            />
-
-            {/* 3. Kconfig Configuration & Overrides */}
-            <KconfigEditor
-              key={resetCounter}
-              modules={selectedModules}
-              customKconfig={config.customKconfig}
-              onChangeCustomKconfig={(custom) => handleChangeConfig({ customKconfig: custom })}
-            />
-          </div>
+          <KconfigEditor
+            key={resetCounter}
+            customKconfig={config.customKconfig}
+            onChangeCustomKconfig={(custom) => handleChangeConfig({ customKconfig: custom })}
+          />
         </div>
       </main>
 
-      {/* Sticky Bottom Action Bar */}
       <ActionBar
-        config={effectiveConfig}
-        board={currentBoard}
-        selectedModulesCount={config.selectedModuleIds.length}
         onGenerate={handleGenerate}
         onExplore={handleExplore}
         onShare={handleShare}
@@ -450,7 +459,7 @@ export const App: React.FC = () => {
         isOpen={isBoardModalOpen}
         onClose={() => setIsBoardModalOpen(false)}
         boards={boards}
-        selectedBoardId={config.boardId}
+        zephyrVersion={config.zephyrVersion}
         selectedBoard={currentBoard}
         onSelectBoard={(board) => handleChangeConfig({ boardId: board.id })}
       />

@@ -17,6 +17,14 @@ export function encodeProjectState(config: ProjectConfig): string {
   if (config.selectedModuleIds.length > 0) {
     params.set('modules', config.selectedModuleIds.join(','));
   }
+  const options = Object.fromEntries(
+    Object.entries(config.moduleOptions ?? {}).filter(
+      ([id, opts]) => config.selectedModuleIds.includes(id) && Object.keys(opts).length > 0
+    )
+  );
+  if (Object.keys(options).length > 0) {
+    params.set('options', JSON.stringify(options));
+  }
   if (config.customKconfig.length > 0) {
     params.set('kconfig', encodeURIComponent(config.customKconfig.join(';')));
   }
@@ -34,6 +42,7 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
     const workspace = params.get('workspace');
     const modulesStr = params.get('modules');
     const kconfigStr = params.get('kconfig');
+    const optionsStr = params.get('options');
 
     if (!name && !version && !board && !template && !modulesStr && !workspace && !lang) {
       return null;
@@ -64,8 +73,30 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
         else if (state.selectedModuleIds.includes('lang-c')) state.language = 'c';
       }
     }
+    if (optionsStr) {
+      try {
+        // Values end up in prj.conf: accept only CONFIG_ names and single-line values
+        const parsed: unknown = JSON.parse(optionsStr);
+        const options: Record<string, Record<string, string>> = {};
+        if (parsed && typeof parsed === 'object') {
+          for (const [moduleId, opts] of Object.entries(parsed as Record<string, unknown>)) {
+            if (!opts || typeof opts !== 'object') continue;
+            const clean = Object.entries(opts as Record<string, unknown>).filter(
+              ([k, v]) => /^CONFIG_[A-Za-z0-9_]+$/.test(k) && typeof v === 'string' && !/[\r\n]/.test(v)
+            ) as [string, string][];
+            if (clean.length) options[moduleId] = Object.fromEntries(clean);
+          }
+        }
+        state.moduleOptions = options;
+      } catch {
+        // ignore malformed options
+      }
+    }
     if (kconfigStr) {
-      state.customKconfig = decodeURIComponent(kconfigStr).split(';').filter(Boolean);
+      state.customKconfig = decodeURIComponent(kconfigStr)
+        .split(';')
+        .map((l) => l.trim())
+        .filter((l) => l && !/[\r\n]/.test(l));
     }
 
     return state;

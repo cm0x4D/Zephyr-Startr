@@ -45,7 +45,10 @@ jobs:
       - name: Restore generated Zephyr data
         uses: actions/cache@v4
         with:
-          path: public/data/boards
+          path: |
+            public/data/boards
+            public/data/kconfig
+            node_modules/.cache/zephyr-startr
           key: zephyr-data-${{ github.run_id }}
           restore-keys: zephyr-data-
 

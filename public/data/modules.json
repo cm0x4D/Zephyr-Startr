@@ -77,7 +77,8 @@
     "includes": [
       "<zephyr/logging/log.h>"
     ],
-    "mainInit": "LOG_INF(\"Application started on board: %s\", CONFIG_BOARD);\n"
+    "mainInit": "LOG_INF(\"Application started on board: %s\", CONFIG_BOARD);\n",
+    "kconfigRoot": "CONFIG_LOG"
   },
   {
     "id": "shell",
@@ -99,7 +100,8 @@
     "includes": [
       "<zephyr/shell/shell.h>"
     ],
-    "mainInit": "/* Shell backend runs automatically on registered transport */\n"
+    "mainInit": "/* Shell backend runs automatically on registered transport */\n",
+    "kconfigRoot": "CONFIG_SHELL"
   },
   {
     "id": "console",
@@ -122,15 +124,16 @@
     "includes": [
       "<zephyr/sys/printk.h>"
     ],
-    "mainInit": "printk(\"Zephyr-Startr Application Booted!\\n\");\n"
+    "mainInit": "printk(\"Zephyr-Startr Application Booted!\\n\");\n",
+    "kconfigRoot": "CONFIG_CONSOLE"
   },
   {
     "id": "timing",
-    "name": "Kernel Timing & Clocks",
+    "name": "Timing Functions",
     "category": "Core",
-    "description": "High resolution timers, software timers (k_timer), uptime queries, and cycle counters.",
+    "description": "Cycle-accurate timing API (timing_counter_get, timing_cycles_to_ns) for measuring code execution time.",
     "kconfig": [
-      "CONFIG_SYS_CLOCK_EXISTS=y"
+      "CONFIG_TIMING_FUNCTIONS=y"
     ],
     "tags": [
       "timer",
@@ -140,7 +143,8 @@
     ],
     "includes": [
       "<zephyr/kernel.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_TIMING_FUNCTIONS"
   },
   {
     "id": "gpio",
@@ -162,7 +166,8 @@
     "includes": [
       "<zephyr/drivers/gpio.h>"
     ],
-    "mainInit": "/* Standard GPIO initialization: dt_spec led / button */\n"
+    "mainInit": "/* Standard GPIO initialization: dt_spec led / button */\n",
+    "kconfigRoot": "CONFIG_GPIO"
   },
   {
     "id": "i2c",
@@ -181,7 +186,8 @@
     ],
     "includes": [
       "<zephyr/drivers/i2c.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_I2C"
   },
   {
     "id": "spi",
@@ -201,7 +207,8 @@
     ],
     "includes": [
       "<zephyr/drivers/spi.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_SPI"
   },
   {
     "id": "adc",
@@ -220,7 +227,8 @@
     ],
     "includes": [
       "<zephyr/drivers/adc.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_ADC"
   },
   {
     "id": "pwm",
@@ -239,7 +247,8 @@
     ],
     "includes": [
       "<zephyr/drivers/pwm.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_PWM"
   },
   {
     "id": "sensor",
@@ -260,7 +269,8 @@
     "includes": [
       "<zephyr/drivers/sensor.h>"
     ],
-    "mainInit": "/* Read sensors using sensor_sample_fetch() and sensor_channel_get() */\n"
+    "mainInit": "/* Read sensors using sensor_sample_fetch() and sensor_channel_get() */\n",
+    "kconfigRoot": "CONFIG_SENSOR"
   },
   {
     "id": "display",
@@ -279,7 +289,8 @@
     ],
     "includes": [
       "<zephyr/drivers/display.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_DISPLAY"
   },
   {
     "id": "led_strip",
@@ -297,7 +308,8 @@
     ],
     "includes": [
       "<zephyr/drivers/led_strip.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_LED_STRIP"
   },
   {
     "id": "watchdog",
@@ -316,7 +328,8 @@
     ],
     "includes": [
       "<zephyr/drivers/watchdog.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_WATCHDOG"
   },
   {
     "id": "can",
@@ -324,8 +337,7 @@
     "category": "Drivers",
     "description": "Controller Area Network automotive and industrial bus driver with filtering and FD baudrates.",
     "kconfig": [
-      "CONFIG_CAN=y",
-      "CONFIG_CAN_ACCEPT_ALL=y"
+      "CONFIG_CAN=y"
     ],
     "tags": [
       "automotive",
@@ -335,7 +347,8 @@
     ],
     "includes": [
       "<zephyr/drivers/can.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_CAN"
   },
   {
     "id": "input",
@@ -353,6 +366,10 @@
     ],
     "includes": [
       "<zephyr/input/input.h>"
+    ],
+    "kconfigRoot": "CONFIG_INPUT",
+    "kconfigMenus": [
+      "(Top) > Device Drivers > Input drivers"
     ]
   },
   {
@@ -367,7 +384,6 @@
       "CONFIG_NET_TCP=y",
       "CONFIG_NET_UDP=y",
       "CONFIG_NET_SOCKETS=y",
-      "CONFIG_NET_SOCKETS_POSIX_NAMES=y",
       "CONFIG_NET_MAX_CONTEXTS=10"
     ],
     "tags": [
@@ -382,7 +398,8 @@
       "<zephyr/net/socket.h>",
       "<zephyr/net/net_if.h>"
     ],
-    "mainInit": "/* Network interface auto-initialized */\n"
+    "mainInit": "/* Network interface auto-initialized */\n",
+    "kconfigRoot": "CONFIG_NETWORKING"
   },
   {
     "id": "wifi",
@@ -407,7 +424,8 @@
     ],
     "includes": [
       "<zephyr/net/wifi_mgmt.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_WIFI"
   },
   {
     "id": "mqtt",
@@ -432,7 +450,8 @@
     ],
     "includes": [
       "<zephyr/net/mqtt.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_MQTT_LIB"
   },
   {
     "id": "http",
@@ -457,7 +476,8 @@
     ],
     "includes": [
       "<zephyr/net/http/client.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_HTTP_CLIENT"
   },
   {
     "id": "coap",
@@ -481,7 +501,8 @@
     ],
     "includes": [
       "<zephyr/net/coap.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_COAP"
   },
   {
     "id": "dns",
@@ -503,7 +524,8 @@
     ],
     "includes": [
       "<zephyr/net/dns_resolve.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_DNS_RESOLVER"
   },
   {
     "id": "sntp",
@@ -527,7 +549,8 @@
     ],
     "includes": [
       "<zephyr/net/sntp.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_SNTP"
   },
   {
     "id": "bluetooth",
@@ -553,7 +576,8 @@
       "<zephyr/bluetooth/bluetooth.h>",
       "<zephyr/bluetooth/gatt.h>"
     ],
-    "mainInit": "int bt_err = bt_enable(NULL);\nif (bt_err) {\n\tprintk(\"Bluetooth init failed (err %d)\\n\", bt_err);\n} else {\n\tprintk(\"Bluetooth initialized successfully\\n\");\n}\n"
+    "mainInit": "int bt_err = bt_enable(NULL);\nif (bt_err) {\n\tprintk(\"Bluetooth init failed (err %d)\\n\", bt_err);\n} else {\n\tprintk(\"Bluetooth initialized successfully\\n\");\n}\n",
+    "kconfigRoot": "CONFIG_BT"
   },
   {
     "id": "bt_mesh",
@@ -566,8 +590,7 @@
     "kconfig": [
       "CONFIG_BT=y",
       "CONFIG_BT_MESH=y",
-      "CONFIG_BT_MESH_PB_ADV=y",
-      "CONFIG_BT_MESH_CFG_SRV=y"
+      "CONFIG_BT_MESH_PB_ADV=y"
     ],
     "tags": [
       "mesh",
@@ -577,7 +600,8 @@
     ],
     "includes": [
       "<zephyr/bluetooth/mesh.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_BT_MESH"
   },
   {
     "id": "bt_nus",
@@ -590,7 +614,7 @@
     "kconfig": [
       "CONFIG_BT=y",
       "CONFIG_BT_PERIPHERAL=y",
-      "CONFIG_BT_NUS=y"
+      "CONFIG_BT_ZEPHYR_NUS=y"
     ],
     "tags": [
       "serial",
@@ -600,7 +624,8 @@
     ],
     "includes": [
       "<zephyr/bluetooth/services/nus.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_BT_ZEPHYR_NUS"
   },
   {
     "id": "usb_device",
@@ -620,7 +645,8 @@
     "includes": [
       "<zephyr/usb/usb_device.h>"
     ],
-    "mainInit": "if (usb_enable(NULL)) {\n\tprintk(\"Failed to enable USB\\n\");\n}\n"
+    "mainInit": "if (usb_enable(NULL)) {\n\tprintk(\"Failed to enable USB\\n\");\n}\n",
+    "kconfigRoot": "CONFIG_USB_DEVICE_STACK"
   },
   {
     "id": "usb_cdc_acm",
@@ -646,7 +672,8 @@
     "includes": [
       "<zephyr/usb/usb_device.h>",
       "<zephyr/drivers/uart.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_USB_CDC_ACM"
   },
   {
     "id": "usb_hid",
@@ -668,7 +695,8 @@
     ],
     "includes": [
       "<zephyr/usb/class/usb_hid.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_USB_DEVICE_HID"
   },
   {
     "id": "flash",
@@ -689,7 +717,8 @@
     "includes": [
       "<zephyr/drivers/flash.h>",
       "<zephyr/storage/flash_map.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_FLASH"
   },
   {
     "id": "nvs",
@@ -712,7 +741,8 @@
     ],
     "includes": [
       "<zephyr/fs/nvs.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_NVS"
   },
   {
     "id": "littlefs",
@@ -739,7 +769,8 @@
     ],
     "includes": [
       "<zephyr/fs/fs.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_FILE_SYSTEM_LITTLEFS"
   },
   {
     "id": "fatfs",
@@ -762,7 +793,8 @@
     ],
     "includes": [
       "<zephyr/fs/fs.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_FAT_FILESYSTEM_ELM"
   },
   {
     "id": "settings",
@@ -780,7 +812,8 @@
     "includes": [
       "<zephyr/settings/settings.h>"
     ],
-    "mainInit": "settings_subsys_init();\n"
+    "mainInit": "settings_subsys_init();\n",
+    "kconfigRoot": "CONFIG_SETTINGS"
   },
   {
     "id": "crypto",
@@ -804,7 +837,8 @@
     "includes": [
       "<mbedtls/sha256.h>",
       "<mbedtls/aes.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_MBEDTLS"
   },
   {
     "id": "tls",
@@ -834,7 +868,8 @@
     ],
     "includes": [
       "<zephyr/net/tls_credentials.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_NET_SOCKETS_SOCKOPT_TLS"
   },
   {
     "id": "mcuboot",
@@ -855,7 +890,8 @@
     ],
     "includes": [
       "<zephyr/dfu/mcuboot.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_BOOTLOADER_MCUBOOT"
   },
   {
     "id": "dfu",
@@ -882,7 +918,8 @@
     ],
     "includes": [
       "<zephyr/dfu/flash_img.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_IMG_MANAGER"
   },
   {
     "id": "pm",
@@ -903,7 +940,8 @@
     "includes": [
       "<zephyr/pm/pm.h>",
       "<zephyr/pm/device.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_PM"
   },
   {
     "id": "zbus",
@@ -921,7 +959,8 @@
     ],
     "includes": [
       "<zephyr/zbus/zbus.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_ZBUS"
   },
   {
     "id": "rtio",
@@ -939,7 +978,8 @@
     ],
     "includes": [
       "<zephyr/rtio/rtio.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_RTIO"
   },
   {
     "id": "thread_analyzer",
@@ -960,7 +1000,8 @@
     ],
     "includes": [
       "<zephyr/debug/thread_analyzer.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_THREAD_ANALYZER"
   },
   {
     "id": "picolibc",
@@ -980,7 +1021,8 @@
       "<stdio.h>",
       "<stdlib.h>",
       "<string.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_PICOLIBC"
   },
   {
     "id": "lvgl",
@@ -1007,7 +1049,8 @@
     ],
     "includes": [
       "<lvgl.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_LVGL"
   },
   {
     "id": "cmsis_dsp",
@@ -1030,25 +1073,26 @@
     ],
     "includes": [
       "<arm_math.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_CMSIS_DSP"
   },
   {
-    "id": "cjson",
-    "name": "cJSON Library",
+    "id": "json",
+    "name": "JSON Library",
     "category": "Libraries",
-    "description": "Ultralightweight JSON parser and generator in pure ANSI C.",
+    "description": "Zephyr's descriptor-based JSON encoder/decoder (zephyr/data/json.h).",
     "kconfig": [
-      "CONFIG_CJSON_LIB=y"
+      "CONFIG_JSON_LIBRARY=y"
     ],
     "tags": [
       "json",
       "parser",
-      "serialization",
-      "rest"
+      "serialization"
     ],
     "includes": [
-      "<cJSON.h>"
-    ]
+      "<zephyr/data/json.h>"
+    ],
+    "kconfigRoot": "CONFIG_JSON_LIBRARY"
   },
   {
     "id": "nanopb",
@@ -1070,6 +1114,7 @@
     "includes": [
       "<pb_encode.h>",
       "<pb_decode.h>"
-    ]
+    ],
+    "kconfigRoot": "CONFIG_NANOPB"
   }
 ]

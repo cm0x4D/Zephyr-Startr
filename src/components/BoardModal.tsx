@@ -1,15 +1,14 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { Search, X, Check, CircuitBoard } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
 import type { Board } from '../types';
 
 const MAX_RESULTS = 100;
-const MAX_VENDOR_CHIPS = 8;
 
 interface BoardModalProps {
   isOpen: boolean;
   onClose: () => void;
   boards: Board[];
-  selectedBoardId: string;
+  zephyrVersion: string;
   selectedBoard?: Board;
   onSelectBoard: (board: Board) => void;
 }
@@ -18,62 +17,39 @@ export const BoardModal: React.FC<BoardModalProps> = ({
   isOpen,
   onClose,
   boards,
-  selectedBoardId,
+  zephyrVersion,
   selectedBoard,
   onSelectBoard,
 }) => {
   const [query, setQuery] = useState('');
-  const [selectedVendor, setSelectedVendor] = useState('All');
-  const [selectedArch, setSelectedArch] = useState('All');
+  const [arch, setArch] = useState('all');
 
   useEffect(() => {
-    if (isOpen) {
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          onClose();
-        }
-      };
-      window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
-    }
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
-
-  // Vendor and architecture filters derived from the loaded release's boards
-  const topVendors = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const b of boards) counts.set(b.vendor, (counts.get(b.vendor) || 0) + 1);
-    const top = Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, MAX_VENDOR_CHIPS)
-      .map(([v]) => v);
-    return ['All', ...top];
-  }, [boards]);
 
   const architectures = useMemo(() => {
     const counts = new Map<string, number>();
     for (const b of boards) if (b.arch !== 'unknown') counts.set(b.arch, (counts.get(b.arch) || 0) + 1);
-    return ['All', ...Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([a]) => a)];
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([a]) => a);
   }, [boards]);
 
-  const filteredBoards = useMemo(() => {
-    const q = query.toLowerCase().trim();
+  const filtered = useMemo(() => {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     return boards.filter((b) => {
-      if (selectedVendor !== 'All' && b.vendor !== selectedVendor) {
-        return false;
-      }
-      if (selectedArch !== 'All' && b.arch !== selectedArch) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        b.name.toLowerCase().includes(q) ||
-        b.id.toLowerCase().includes(q) ||
-        b.vendor.toLowerCase().includes(q) ||
-        (b.socs ?? []).some((soc) => soc.toLowerCase().includes(q)) ||
-        (b.description && b.description.toLowerCase().includes(q))
-      );
+      if (arch !== 'all' && b.arch !== arch) return false;
+      if (terms.length === 0) return true;
+      const haystack = [b.name, b.id, b.vendor, ...(b.socs ?? [])].join(' ').toLowerCase();
+      return terms.every((t) => haystack.includes(t));
     });
-  }, [boards, query, selectedVendor, selectedArch]);
+  }, [boards, query, arch]);
 
   if (!isOpen) return null;
 
@@ -81,146 +57,80 @@ export const BoardModal: React.FC<BoardModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-dialog board-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div className="modal-title-wrap">
-            <CircuitBoard className="icon-md text-accent" />
-            <div>
-              <h2 className="modal-title">Select Target Hardware Board</h2>
-              <p className="modal-subtitle">
-                Search over {boards.length.toLocaleString()} verified Zephyr boards and dev kits
-              </p>
-            </div>
+          <div>
+            <h2 className="modal-title">Choose a board</h2>
+            <p className="modal-subtitle">
+              {boards.length.toLocaleString()} boards in Zephyr {zephyrVersion}
+            </p>
           </div>
-          <button type="button" className="btn-close" onClick={onClose}>
+          <button type="button" className="btn-close" onClick={onClose} aria-label="Close">
             <X className="icon-sm" />
           </button>
         </div>
 
-        <div className="modal-search-row">
+        <div className="board-filter-row">
           <div className="search-input-wrapper">
             <Search className="search-icon icon-sm" />
             <input
               type="text"
               className="search-input"
-              placeholder="Search by board name, SoC, vendor, or target (e.g. nrf52840dk, esp32, nucleo, pico)..."
+              placeholder="Search name, target, vendor or SoC — e.g. nrf5340, esp32s3, nucleo"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               autoFocus
             />
             {query && (
-              <button type="button" className="search-clear-btn" onClick={() => setQuery('')}>
+              <button type="button" className="search-clear-btn" onClick={() => setQuery('')} aria-label="Clear">
                 <X className="icon-xs" />
               </button>
             )}
           </div>
-        </div>
-
-        <div className="modal-filter-row">
-          <div className="filter-group">
-            <span className="filter-label">Vendor:</span>
-            <div className="filter-chips">
-              {topVendors.map((vendor) => (
-                <button
-                  key={vendor}
-                  type="button"
-                  className={`chip ${selectedVendor === vendor ? 'active' : ''}`}
-                  onClick={() => setSelectedVendor(vendor)}
-                >
-                  {vendor}
-                </button>
+          <div className="select-wrapper">
+            <select className="select-input" value={arch} onChange={(e) => setArch(e.target.value)} aria-label="Architecture">
+              <option value="all">All architectures</option>
+              {architectures.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
               ))}
-            </div>
-          </div>
-
-          <div className="filter-group">
-            <span className="filter-label">Arch:</span>
-            <div className="filter-chips">
-              {architectures.map((arch) => (
-                <button
-                  key={arch}
-                  type="button"
-                  className={`chip ${selectedArch === arch ? 'active' : ''}`}
-                  onClick={() => setSelectedArch(arch)}
-                >
-                  {arch.toUpperCase()}
-                </button>
-              ))}
-            </div>
+            </select>
+            <ChevronDown className="select-arrow icon-xs" />
           </div>
         </div>
 
-        <div className="modal-results-count">
-          {filteredBoards.length > MAX_RESULTS
-            ? `Showing first ${MAX_RESULTS} of ${filteredBoards.length.toLocaleString()} matching boards — refine your search to narrow down`
-            : `Showing ${filteredBoards.length.toLocaleString()} of ${boards.length.toLocaleString()} boards`}
-        </div>
-
-        <div className="board-grid">
-          {filteredBoards.slice(0, MAX_RESULTS).map((board) => {
-            const isSelected = board.id === selectedBoardId || board.id === selectedBoard?.id;
+        <div className="board-list">
+          {filtered.slice(0, MAX_RESULTS).map((board) => {
+            const isSelected = board.id === selectedBoard?.id;
             return (
-              <div
+              <button
                 key={board.id}
-                className={`board-card ${isSelected ? 'selected' : ''}`}
+                type="button"
+                className={`board-row ${isSelected ? 'selected' : ''}`}
                 onClick={() => {
                   onSelectBoard(board);
                   onClose();
                 }}
               >
-                <div className="board-card-header">
-                  <div className="board-card-title-group">
-                    <h3 className="board-card-title">{board.name}</h3>
-                    <code className="board-card-id">{board.id}</code>
-                  </div>
-                  {isSelected && (
-                    <span className="badge-selected">
-                      <Check className="icon-xs" /> Selected
-                    </span>
-                  )}
-                </div>
-
-                {board.description && <p className="board-card-desc">{board.description}</p>}
-                {!board.description && board.socs && board.socs.length > 0 && (
-                  <p className="board-card-desc">
-                    SoC: {board.socs.join(', ')}
-                    {board.flash ? ` • ${board.flash} KiB flash` : ''}
-                    {board.ram ? ` • ${board.ram} KiB RAM` : ''}
-                  </p>
-                )}
-
-                <div className="board-card-tags">
-                  <span className="tag-vendor">{board.vendor}</span>
-                  <span className="tag-arch">{board.arch.toUpperCase()}</span>
-                  {board.popular && <span className="tag-popular">Popular</span>}
-                </div>
-              </div>
+                <span className="board-row-main">
+                  <span className="board-row-name">{board.name}</span>
+                  <code className="board-row-id">{board.id}</code>
+                </span>
+                <span className="board-row-meta">
+                  {[board.vendor, board.arch !== 'unknown' ? board.arch : '', board.socs?.join(', ')]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                {isSelected && <Check className="icon-xs text-accent" />}
+              </button>
             );
           })}
 
-          {filteredBoards.length === 0 && (
-            <div className="no-results">
-              <p>No boards found matching "{query}".</p>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() => {
-                  setQuery('');
-                  setSelectedVendor('All');
-                  setSelectedArch('All');
-                }}
-              >
-                Reset Filters
-              </button>
+          {filtered.length === 0 && <div className="board-empty">No boards match your search.</div>}
+          {filtered.length > MAX_RESULTS && (
+            <div className="board-empty">
+              Showing the first {MAX_RESULTS} of {filtered.length.toLocaleString()} matches — refine your search.
             </div>
           )}
-        </div>
-
-        <div className="modal-footer">
-          <span className="text-muted text-sm">
-            Boards are listed by their <code>west build -b</code> target.
-          </span>
-          <button type="button" className="btn-secondary" onClick={onClose}>
-            Done
-          </button>
         </div>
       </div>
     </div>
