@@ -1391,6 +1391,11 @@
   color: #fcd34d;
 }
 
+.pill-badge.danger {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
 .modal-body {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, ChevronDown, Cpu } from 'lucide-react';
-import { isRustSupported } from '../services/generator';
+import { isRustSupported, swiftSupport } from '../services/generator';
 import { LanguagePicker } from './LanguagePicker';
 import { TemplatePicker } from './TemplatePicker';
 import { VersionPicker } from './VersionPicker';
@@ -79,6 +79,7 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
   onOpenBoardModal,
 }) => {
   const rustSupported = isRustSupported(config.zephyrVersion);
+  const swift = swiftSupport(config.zephyrVersion, currentBoard);
   const release = releases.find((r) => r.tag === config.zephyrVersion);
   const recommended = releases.find((r) => r.isLatest);
 
@@ -130,7 +131,10 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
           <span className="field-label">Language</span>
           <LanguagePicker
             value={config.language}
-            rustSupported={rustSupported}
+            unavailable={{
+              rust: rustSupported ? undefined : 'Requires Zephyr 4.0 or newer',
+              swift: swift.reason,
+            }}
             onChange={(language) => onChangeConfig({ language })}
           />
         </div>
@@ -186,6 +190,26 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
             {rustSupported
               ? 'Rust support in Zephyr is experimental: APIs change between releases and many subsystems are not usable from Rust yet. You get a minimal hello-world.'
               : `Rust is not available in Zephyr ${config.zephyrVersion}. Choose 4.0 or newer, or switch to C / C++.`}
+          </span>
+        </div>
+      )}
+
+      {config.language === 'swift' && (
+        <div className="inline-warning">
+          <AlertTriangle className="icon-xs" />
+          <span>
+            {swift.supported ? (
+              <>
+                Swift support is <strong>very experimental</strong>: it comes from the out-of-tree{' '}
+                <a href="https://github.com/cm0x4D/zephyr-lang-swift" target="_blank" rel="noreferrer">
+                  zephyr-lang-swift
+                </a>{' '}
+                module and needs a Swift 6 toolchain with Embedded Swift (<code>swiftc</code> on PATH), CMake 3.29+ and
+                Ninja. Only small parts of Zephyr are reachable from Swift. Expect build breaks.
+              </>
+            ) : (
+              <>{swift.reason} Switch to C / C++, or pick another version or board.</>
+            )}
           </span>
         </div>
       )}

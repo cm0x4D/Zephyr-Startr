@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import type { Board, GeneratedFile, Module, ProjectConfig, ProjectTemplate, Release } from './types';
+import type { Board, GeneratedFile, Language, Module, ProjectConfig, ProjectTemplate, Release } from './types';
 import { fetchBoards, fetchModules, fetchReleases, findBoard } from './services/zephyrApi';
 import {
   fetchBoardHardware,
@@ -83,7 +83,8 @@ const DEFAULT_CONFIG: ProjectConfig = {
   dtsOverlay: '',
 };
 
-const LANG_MODULE_IDS = ['lang-c', 'lang-cpp', 'lang-rust'];
+const LANG_MODULE_IDS = ['lang-c', 'lang-cpp', 'lang-rust', 'lang-swift'];
+const LANG_MODULE: Record<string, string> = { c: 'lang-c', cpp: 'lang-cpp', rust: 'lang-rust', swift: 'lang-swift' };
 
 // Parsed once at load: tells us whether the URL pinned a specific Zephyr version.
 const INITIAL_URL_STATE = decodeProjectState();
@@ -113,9 +114,8 @@ export const App: React.FC = () => {
     if (!urlState) return DEFAULT_CONFIG;
     const initialConfig = { ...DEFAULT_CONFIG, ...urlState };
     // Ensure language module is in selectedModuleIds
-    const langModuleId = initialConfig.language === 'cpp' ? 'lang-cpp' : (initialConfig.language === 'rust' ? 'lang-rust' : 'lang-c');
-    const langModules = ['lang-c', 'lang-cpp', 'lang-rust'];
-    const filtered = initialConfig.selectedModuleIds.filter((id) => !langModules.includes(id));
+    const langModuleId = LANG_MODULE[initialConfig.language] ?? 'lang-c';
+    const filtered = initialConfig.selectedModuleIds.filter((id) => !LANG_MODULE_IDS.includes(id));
     initialConfig.selectedModuleIds = [langModuleId, ...filtered];
     return initialConfig;
   });
@@ -294,14 +294,8 @@ export const App: React.FC = () => {
     setConfig((prev) => {
       const next = { ...prev, ...updates };
       if (updates.language && updates.language !== prev.language) {
-        const langModuleMap: Record<string, string> = {
-          c: 'lang-c',
-          cpp: 'lang-cpp',
-          rust: 'lang-rust',
-        };
-        const langModules = ['lang-c', 'lang-cpp', 'lang-rust'];
-        const nonLang = prev.selectedModuleIds.filter((id) => !langModules.includes(id));
-        next.selectedModuleIds = [langModuleMap[updates.language] || 'lang-c', ...nonLang];
+        const nonLang = prev.selectedModuleIds.filter((id) => !LANG_MODULE_IDS.includes(id));
+        next.selectedModuleIds = [LANG_MODULE[updates.language] || 'lang-c', ...nonLang];
       }
       return next;
     });
@@ -341,7 +335,7 @@ export const App: React.FC = () => {
   const handleToggleModule = useCallback(
     (moduleId: string) => {
       if (LANG_MODULE_IDS.includes(moduleId)) {
-        const newLang = moduleId === 'lang-cpp' ? 'cpp' : moduleId === 'lang-rust' ? 'rust' : 'c';
+        const newLang = (Object.keys(LANG_MODULE) as Language[]).find((l) => LANG_MODULE[l] === moduleId) ?? 'c';
         handleChangeConfig({ language: newLang });
         return;
       }

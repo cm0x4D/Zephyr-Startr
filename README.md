@@ -2,7 +2,7 @@
 
 > A fast web-based project generator for [Zephyr RTOS](https://www.zephyrproject.org/).
 
-Zephyr-Startr generates minimal, ready-to-compile **West workspace** archives directly in your browser. It configures West manifests, CMake build scripts, Kconfig options, and starter application source code in **C**, **C++**, or **Rust** tailored to your exact hardware board and selected subsystems.
+Zephyr-Startr generates minimal, ready-to-compile **West workspace** archives directly in your browser. It configures West manifests, CMake build scripts, Kconfig options, and starter application source code in **C**, **C++**, **Rust** or **Swift** tailored to your exact hardware board and selected subsystems.
 
 No backend server is required — everything runs entirely client-side and can be hosted statically on **GitHub Pages**.
 
@@ -12,10 +12,11 @@ No backend server is required — everything runs entirely client-side and can b
 
 * **All-Inclusive West Manifests with Shallow Clones (`west update -n`)**:
   Lists all 80+ upstream Zephyr modules in `app/west.yml`'s `name-allowlist`. Required modules for your target board's CPU architecture (e.g. `cmsis`, `cmsis_6`, `hal_nordic`, `hal_stm32`, `hal_espressif`) and enabled subsystems (e.g. `littlefs`, `lvgl`, `mbedtls`) are actively uncommented, while all other upstream modules are cleanly commented out (`# - <module>`). Running `west update -n` performs shallow git copies (depth 1) of the allowlisted repositories, saving multiple gigabytes of disk space and download time.
-* **Multi-Language Support (C, C++, Rust)**:
+* **Multi-Language Support (C, C++, Rust, Swift)**:
   * **C (Standard)**: Native embedded C99/C11/C23 application code (`main.c`) utilizing Zephyr kernel APIs.
   * **C++ (Modern)**: Embedded C++17/C++20 (`main.cpp`) with `CONFIG_CPP=y`, classes, and standard C++ libraries (`libstdc++` / `libc++`).
   * **Rust (Embedded, experimental)**: `no_std` application (`src/lib.rs`, `Cargo.toml`) using the [zephyr-lang-rust](https://github.com/zephyrproject-rtos/zephyr-lang-rust) module. Requires Zephyr 4.0+.
+  * **Swift (Embedded Swift, very experimental)**: `src/main.swift` plus a `src/Bridging.h` for C macros, using the [zephyr-lang-swift](https://github.com/cm0x4D/zephyr-lang-swift) module. Requires Zephyr 4.5+, a Swift 6 toolchain with Embedded Swift, CMake 3.29+ and Ninja. Only offered for supported CPUs: Cortex-M0/M3/M4/M7/M33/M55/M85, RISC-V (not RV32E) and x86.
 * **Per-Release Board Lists**:
   Every supported Zephyr release and `main` gets its own board list, generated from the Zephyr tree (`board.yml` + Twister board files). Targets are exact `west build -b` identifiers, and the HAL module is chosen from the board's SoC.
 * **Module Options Tree**:

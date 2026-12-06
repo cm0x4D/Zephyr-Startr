@@ -20,6 +20,10 @@ export interface Board {
   /** Twister "supported" features (gpio, i2c, ble, ...) */
   features?: string[];
   simulator?: boolean;
+  /** CPU compatible from the board target's devicetree, e.g. "arm,cortex-m4f" */
+  cpu?: string;
+  /** RISC-V base ISA from the devicetree, e.g. "rv32i" or "rv32e" */
+  isa?: string;
 }
 
 export interface Module {
@@ -65,7 +69,7 @@ export interface ProjectTemplate {
 }
 
 export type WorkspaceType = 'standalone' | 'application';
-export type Language = 'c' | 'cpp' | 'rust';
+export type Language = 'c' | 'cpp' | 'rust' | 'swift';
 
 export interface ProjectConfig {
   name: string;
@@ -86,5 +90,5 @@ export interface GeneratedFile {
   path: string;
   name: string;
   content: string;
-  language: 'c' | 'cpp' | 'rust' | 'cmake' | 'yaml' | 'ini' | 'markdown' | 'text' | 'toml';
+  language: 'c' | 'cpp' | 'rust' | 'swift' | 'cmake' | 'yaml' | 'ini' | 'markdown' | 'text' | 'toml';
 }
