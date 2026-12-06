@@ -336,3 +336,68 @@ export function dtStatus(hw: BoardHardware | null | undefined, sym: KconfigSymbo
   if (values.includes('y')) return true;
   return values.length && values.every((v) => v === 'n') ? false : null;
 }
+
+// ---------------------------------------------------------------------------
+// All symbols of a release (Advanced editor: autocomplete and validation)
+// ---------------------------------------------------------------------------
+
+export interface SymbolInfo {
+  /** name without CONFIG_ */
+  name: string;
+  t: KconfigSymbol['t'];
+  /** empty when the symbol has no prompt and cannot be set in prj.conf */
+  p: string;
+  r?: string;
+}
+
+const symbolsCache = new Map<string, Promise<Map<string, SymbolInfo> | null>>();
+
+export function fetchSymbols(version: string): Promise<Map<string, SymbolInfo> | null> {
+  if (!symbolsCache.has(version)) {
+    symbolsCache.set(
+      version,
+      getJson<[string, SymbolInfo['t'], string, string?][]>(
+        `./data/kconfig/${encodeURIComponent(version)}/symbols.json`
+      ).then((rows) =>
+        Array.isArray(rows) ? new Map(rows.map(([name, t, p, r]) => [name, { name, t, p, r }])) : null
+      )
+    );
+  }
+  return symbolsCache.get(version)!;
+}
+
+const TYPE_NAMES: Record<SymbolInfo['t'], string> = { b: 'bool', i: 'int', h: 'hex', s: 'string' };
+export const typeName = (t: SymbolInfo['t']) => TYPE_NAMES[t];
+
+/** Problem with a CONFIG_X=value assignment in this release, or null. */
+export function checkAssignment(
+  symbols: Map<string, SymbolInfo>,
+  version: string,
+  name: string,
+  value: string
+): string | null {
+  const sym = symbols.get(name.replace(/^CONFIG_/, ''));
+  if (!sym) return `unknown in Zephyr ${version} (fine if it comes from an extra module)`;
+  if (!sym.p) return 'has no prompt, so prj.conf cannot set it: set the options it depends on instead';
+  if (sym.t === 'b') return /^[yn]$/.test(value) ? null : 'expects y or n';
+  if (sym.t === 's') return /^"(?:[^"\\]|\\.)*"$/.test(value) ? null : 'expects a quoted string, e.g. "text"';
+  const err = validateNumber({ p: sym.p, t: sym.t, m: '', r: sym.r }, value);
+  return err ? err.charAt(0).toLowerCase() + err.slice(1) : null;
+}
+
+/** Up to `limit` settable symbols matching what was typed: name prefix, then name, then prompt matches. */
+export function searchSymbols(symbols: Map<string, SymbolInfo>, typed: string, limit = 8): SymbolInfo[] {
+  const q = typed.replace(/^CONFIG_/i, '').toUpperCase();
+  if (q.length < 2) return [];
+  const lower = q.toLowerCase();
+  const tiers: SymbolInfo[][] = [[], [], []];
+  for (const s of symbols.values()) {
+    if (!s.p) continue;
+    if (s.name.startsWith(q)) tiers[0].push(s);
+    else if (s.name.includes(q)) tiers[1].push(s);
+    else if (q.length >= 3 && s.p.toLowerCase().includes(lower)) tiers[2].push(s);
+    if (tiers[0].length >= limit) break;
+  }
+  tiers[0].sort((a, b) => a.name.length - b.name.length || a.name.localeCompare(b.name));
+  return tiers.flat().slice(0, limit);
+}

@@ -8,7 +8,7 @@ import {
   type BoardHardware,
   type KconfigIndex,
 } from './services/kconfig';
-import { downloadProjectZip, generateAllFiles } from './services/generator';
+import { downloadProjectZip, generateAllFiles, generatePrjConf } from './services/generator';
 import { decodeProjectState, encodeProjectState } from './utils/urlState';
 import { Header } from './components/Header';
 import { ProjectSettings } from './components/ProjectSettings';
@@ -273,6 +273,12 @@ export const App: React.FC = () => {
     [config]
   );
 
+  // prj.conf as the wizard writes it (language, modules, options tree), shown above the Advanced editor
+  const wizardKconfig = useMemo(() => {
+    const conf = generatePrjConf({ ...effectiveConfig, customKconfig: [] }, selectedModules, kconfigIndex ?? undefined);
+    return conf.split('\n').slice(3).join('\n').trim(); // without the file header
+  }, [effectiveConfig, selectedModules, kconfigIndex]);
+
   // Generated files preview
   const generatedFiles: GeneratedFile[] = useMemo(() => {
     return generateAllFiles(effectiveConfig, selectedModules, currentBoard, currentRelease, kconfigIndex ?? undefined);
@@ -465,6 +471,8 @@ export const App: React.FC = () => {
 
           <KconfigEditor
             key={resetCounter}
+            version={config.zephyrVersion}
+            wizardKconfig={wizardKconfig}
             customKconfig={config.customKconfig}
             onChangeCustomKconfig={(custom) => handleChangeConfig({ customKconfig: custom })}
           />

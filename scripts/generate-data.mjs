@@ -398,6 +398,8 @@ async function generateHardware(releases, docKeysByTag) {
 
 const KCONFIG_TYPES = { bool: 'b', int: 'i', hex: 'h', string: 's', tristate: 'b' };
 const HELP_MAX = 600;
+// Bump when the files in public/data/kconfig/<tag>/ change format
+const KCONFIG_SCHEMA = 2;
 
 /** The docs publish the Kconfig database of every release as kconfig.json. */
 async function loadRawKconfig(tag) {
@@ -484,7 +486,29 @@ function buildKconfig(raw, modules) {
     }
     index.modules[mod.id] = entry;
   }
-  return { index, files };
+  return { index, files, symbolList: symbolList(symbols) };
+}
+
+/**
+ * Every symbol of the release for the Advanced editor's autocomplete and validation, as
+ * [name without CONFIG_, type, prompt ("" = cannot be set in prj.conf), unconditional range?].
+ */
+function symbolList(symbols) {
+  const merged = new Map();
+  for (const s of symbols) {
+    const name = s.name.replace(/^CONFIG_/, '');
+    const prev = merged.get(name);
+    const range = (s.ranges || []).map(plain).find((r) => !/\sif\s/.test(r));
+    if (!prev) merged.set(name, [name, KCONFIG_TYPES[s.type] || 's', s.prompt || '', range]);
+    else {
+      // Symbols defined in several places: keep a prompt and a range from any definition
+      if (!prev[2] && s.prompt) prev[2] = s.prompt;
+      if (!prev[3] && range) prev[3] = range;
+    }
+  }
+  return [...merged.values()]
+    .map((e) => (e[3] ? e : e.slice(0, 3)))
+    .sort((a, b) => a[0].localeCompare(b[0]));
 }
 
 const catalogHash = () => createHash('sha256').update(readFileSync(MODULES_FILE)).digest('hex').slice(0, 16);
@@ -502,13 +526,15 @@ async function generateKconfig(releases) {
     let index = null;
     if (isFresh(indexFile, rel.tag)) {
       index = JSON.parse(readFileSync(indexFile, 'utf8'));
-      if (index.catalog !== hash) index = null; // modules.json changed since
+      // modules.json or the output format changed since
+      if (index.catalog !== hash || index.schema !== KCONFIG_SCHEMA) index = null;
     }
     if (!index) {
       const built = buildKconfig(await loadRawKconfig(rel.tag), modules);
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      index = { catalog: hash, ...built.index };
+      index = { catalog: hash, schema: KCONFIG_SCHEMA, ...built.index };
+      writeFileSync(join(dir, 'symbols.json'), JSON.stringify(built.symbolList));
       writeFileSync(indexFile, JSON.stringify(index));
       let bytes = 0;
       for (const [id, data] of Object.entries(built.files)) {

@@ -283,6 +283,9 @@ export interface KconfigAvailability {
   modules: Record<string, { available: boolean; missing?: string[] }>;
 }
 
+/** Section of prj.conf with the lines entered in the Advanced editor */
+export const MANUAL_KCONFIG_TITLE = 'Manual Kconfig entries';
+
 export function generatePrjConf(config: ProjectConfig, modules: Module[], availability?: KconfigAvailability): string {
   const lines: string[] = [];
   lines.push(`# Project configuration for ${config.name}`);
@@ -379,7 +382,7 @@ export function generatePrjConf(config: ProjectConfig, modules: Module[], availa
       .filter((k) => k.length > 0 && !seenKconfig.has(k));
 
     if (customValid.length > 0) {
-      lines.push('# --- Custom User Options ---');
+      lines.push(`# --- ${MANUAL_KCONFIG_TITLE} ---`);
       for (const kc of customValid) {
         lines.push(kc);
       }
