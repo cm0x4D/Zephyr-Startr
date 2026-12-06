@@ -18,6 +18,8 @@ import { KconfigEditor } from './components/KconfigEditor';
 import { BoardModal } from './components/BoardModal';
 import { FileExplorerModal } from './components/FileExplorerModal';
 import { ActionBar } from './components/ActionBar';
+import { CreateRepoModal } from './components/CreateRepoModal';
+import { devcontainerFiles } from './services/githubRepo';
 import { ApiTokenModal } from './components/ApiTokenModal';
 import { Toast, type ToastMessage } from './components/Toast';
 import { Bluetooth, CloudUpload, Hand, Lightbulb, SquareTerminal, Thermometer } from 'lucide-react';
@@ -131,6 +133,7 @@ export const App: React.FC = () => {
   const [isBoardModalOpen, setIsBoardModalOpen] = useState(false);
   const [isExplorerOpen, setIsExplorerOpen] = useState(false);
   const [isTokenModalOpen, setIsTokenModalOpen] = useState(false);
+  const [isRepoOpen, setIsRepoOpen] = useState(false);
 
   // Toast notifications
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -377,6 +380,19 @@ export const App: React.FC = () => {
     [config.templateId, config.selectedModuleIds, modules, handleChangeConfig]
   );
 
+  // GitHub repository: the project files at the repository root, plus a dev container for Codespaces
+  // (standalone workspaces only: there the repository root is the West workspace)
+  const repoDevcontainer = useMemo(() => {
+    if (config.workspaceType === 'application') return [];
+    // Espressif Wi-Fi and Bluetooth need binary blobs
+    const blobs =
+      currentBoard?.socVendor === 'espressif' &&
+      config.selectedModuleIds.some((id) => ['wifi', 'bluetooth', 'bt_mesh', 'bt_nus'].includes(id))
+        ? 'hal_espressif'
+        : undefined;
+    return devcontainerFiles(effectiveConfig, currentBoard, currentRelease, blobs);
+  }, [config.workspaceType, config.selectedModuleIds, effectiveConfig, currentBoard, currentRelease]);
+
   // Action Bar Handlers
   const handleGenerate = useCallback(async () => {
     setIsGenerating(true);
@@ -492,6 +508,7 @@ export const App: React.FC = () => {
       <ActionBar
         onGenerate={handleGenerate}
         onExplore={handleExplore}
+        onCreateRepo={() => setIsRepoOpen(true)}
         onShare={handleShare}
         onReset={handleReset}
         isGenerating={isGenerating}
@@ -505,6 +522,15 @@ export const App: React.FC = () => {
         zephyrVersion={config.zephyrVersion}
         selectedBoard={currentBoard}
         onSelectBoard={(board) => handleChangeConfig({ boardId: board.id })}
+      />
+
+      <CreateRepoModal
+        key={isRepoOpen ? 'open' : 'closed'}
+        isOpen={isRepoOpen}
+        onClose={() => setIsRepoOpen(false)}
+        config={effectiveConfig}
+        files={generatedFiles}
+        devcontainer={repoDevcontainer}
       />
 
       <FileExplorerModal

@@ -1917,3 +1917,72 @@
   margin-left: 0.45rem;
   vertical-align: middle;
 }
+
+/* Create GitHub repository modal */
+.repo-modal {
+  width: min(620px, 94vw);
+}
+
+.repo-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.repo-body .field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.repo-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.repo-check input {
+  margin-top: 0.2rem;
+}
+
+.repo-check.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.repo-body code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.repo-body a:not(.action-btn) {
+  color: var(--accent-light);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.repo-actions {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: flex-end;
+}
+
+.repo-actions a.action-btn {
+  text-decoration: none;
+}
+
+.repo-success {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #34d399;
+  font-size: 0.9rem;
+}
+
+.text-input.invalid {
+  border-color: #f87171;
+}
