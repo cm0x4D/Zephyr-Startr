@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import type { Board, GeneratedFile, Module, ProjectConfig, ProjectTemplate, Release } from './types';
-import { fetchBoards, fetchModules, fetchReleases } from './services/zephyrApi';
+import { fetchBoards, fetchModules, fetchReleases, findBoard } from './services/zephyrApi';
 import { downloadProjectZip, generateAllFiles } from './services/generator';
 import { decodeProjectState, encodeProjectState } from './utils/urlState';
 import { Header } from './components/Header';
@@ -65,9 +65,33 @@ const DEFAULT_CONFIG: ProjectConfig = {
   workspaceType: 'standalone',
 };
 
+const LANG_MODULE_IDS = ['lang-c', 'lang-cpp', 'lang-rust'];
+
+// Parsed once at load: tells us whether the URL pinned a specific Zephyr version.
+const INITIAL_URL_STATE = decodeProjectState();
+const VERSION_PINNED_BY_URL = Boolean(INITIAL_URL_STATE?.zephyrVersion);
+
+/** Adds the transitive dependencies of `ids`; returns the full list and the ids that were newly added. */
+function withDependencies(ids: string[], modules: Module[]): { ids: string[]; added: string[] } {
+  const result = [...ids];
+  const added: string[] = [];
+  const queue = [...ids];
+  while (queue.length > 0) {
+    const mod = modules.find((m) => m.id === queue.shift());
+    for (const depId of mod?.dependencies ?? []) {
+      if (!result.includes(depId)) {
+        result.push(depId);
+        added.push(depId);
+        queue.push(depId);
+      }
+    }
+  }
+  return { ids: result, added };
+}
+
 export const App: React.FC = () => {
   const [config, setConfig] = useState<ProjectConfig>(() => {
-    const urlState = decodeProjectState();
+    const urlState = INITIAL_URL_STATE;
     if (!urlState) return DEFAULT_CONFIG;
     const initialConfig = { ...DEFAULT_CONFIG, ...urlState };
     // Ensure language module is in selectedModuleIds
@@ -84,6 +108,8 @@ export const App: React.FC = () => {
 
   const [apiSource, setApiSource] = useState<'api' | 'cached' | 'bundled'>('bundled');
   const [rateLimitRemaining, setRateLimitRemaining] = useState<number | undefined>();
+  const [rateLimitLimit, setRateLimitLimit] = useState<number | undefined>();
+  const [resetCounter, setResetCounter] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
 
@@ -107,75 +133,74 @@ export const App: React.FC = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Initial resources load on mount
+  const applyReleases = useCallback((relsRes: Awaited<ReturnType<typeof fetchReleases>>) => {
+    setReleases(relsRes.releases);
+    setApiSource(relsRes.source);
+    setRateLimitRemaining(relsRes.rateLimitRemaining);
+    setRateLimitLimit(relsRes.rateLimitLimit);
+    if (relsRes.releases.length > 1 && !VERSION_PINNED_BY_URL) {
+      const latest = relsRes.releases.find((r) => r.isLatest) || relsRes.releases[1];
+      if (latest) {
+        setConfig((prev) =>
+          prev.zephyrVersion === DEFAULT_CONFIG.zephyrVersion ? { ...prev, zephyrVersion: latest.tag } : prev
+        );
+      }
+    }
+  }, []);
+
   const refreshResources = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [relsRes, boardsRes, mods] = await Promise.all([
-        fetchReleases(),
-        fetchBoards(),
-        fetchModules(),
-      ]);
-
-      setReleases(relsRes.releases);
-      setApiSource(relsRes.source);
-      setRateLimitRemaining(relsRes.rateLimitRemaining);
-      setBoards(boardsRes.boards);
+      const [relsRes, mods] = await Promise.all([fetchReleases(), fetchModules()]);
+      applyReleases(relsRes);
       setModules(mods);
-
-      if (relsRes.releases.length > 1 && config.zephyrVersion === DEFAULT_CONFIG.zephyrVersion) {
-        const latest = relsRes.releases.find((r) => r.isLatest) || relsRes.releases[1];
-        if (latest) {
-          setConfig((prev) => ({ ...prev, zephyrVersion: latest.tag }));
-        }
-      }
     } catch (err) {
       console.error('Failed to load Zephyr resources:', err);
       addToast('Failed to load latest online resources, using offline cache.', 'warning');
     } finally {
       setIsRefreshing(false);
     }
-  }, [addToast, config.zephyrVersion]);
+  }, [addToast, applyReleases]);
 
+  // Initial resources load on mount
   useEffect(() => {
     let ignore = false;
     fetchReleases().then((relsRes) => {
-      if (ignore) return;
-      setReleases(relsRes.releases);
-      setApiSource(relsRes.source);
-      setRateLimitRemaining(relsRes.rateLimitRemaining);
-      if (relsRes.releases.length > 1) {
-        const latest = relsRes.releases.find((r) => r.isLatest) || relsRes.releases[1];
-        if (latest) {
-          setConfig((prev) =>
-            prev.zephyrVersion === DEFAULT_CONFIG.zephyrVersion
-              ? { ...prev, zephyrVersion: latest.tag }
-              : prev
-          );
-        }
-      }
+      if (!ignore) applyReleases(relsRes);
     });
-
-    fetchBoards().then((boardsRes) => {
-      if (!ignore) setBoards(boardsRes.boards);
-    });
-
     fetchModules().then((mods) => {
       if (!ignore) setModules(mods);
     });
-
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [applyReleases]);
+
+  // Board list follows the selected Zephyr release
+  const [boardsVersion, setBoardsVersion] = useState<string>('');
+  useEffect(() => {
+    let ignore = false;
+    fetchBoards(config.zephyrVersion).then((res) => {
+      if (ignore) return;
+      setBoards(res.boards);
+      setBoardsVersion(config.zephyrVersion);
+      if (res.fallbackFrom) {
+        addToast(`No board list for ${res.fallbackFrom} yet — showing boards from main.`, 'warning');
+      }
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [config.zephyrVersion, addToast]);
 
   // Active board object
-  const currentBoard = useMemo(() => {
-    return (
-      boards.find((b) => b.id === config.boardId) ||
-      boards.find((b) => b.board === config.boardId)
-    );
-  }, [boards, config.boardId]);
+  const currentBoard = useMemo(() => findBoard(boards, config.boardId), [boards, config.boardId]);
+  const boardMissing = boards.length > 0 && boardsVersion === config.zephyrVersion && !currentBoard;
+
+  const currentRelease = useMemo(
+    () => releases.find((r) => r.tag === config.zephyrVersion),
+    [releases, config.zephyrVersion]
+  );
 
   // Selected module objects
   const selectedModules = useMemo(() => {
@@ -183,10 +208,16 @@ export const App: React.FC = () => {
     return modules.filter((m) => set.has(m.id));
   }, [modules, config.selectedModuleIds]);
 
+  // Config used for generation: never produce an empty project / archive name
+  const effectiveConfig = useMemo<ProjectConfig>(
+    () => (config.name.trim() ? config : { ...config, name: DEFAULT_CONFIG.name }),
+    [config]
+  );
+
   // Generated files preview
   const generatedFiles: GeneratedFile[] = useMemo(() => {
-    return generateAllFiles(config, selectedModules, currentBoard);
-  }, [config, selectedModules, currentBoard]);
+    return generateAllFiles(effectiveConfig, selectedModules, currentBoard, currentRelease);
+  }, [effectiveConfig, selectedModules, currentBoard, currentRelease]);
 
   // Handle configuration changes
   const handleChangeConfig = useCallback((updates: Partial<ProjectConfig>) => {
@@ -206,99 +237,110 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  // Handle module toggling (with automatic dependency resolution and language group exclusivity)
-  const handleToggleModule = useCallback(
-    (moduleId: string) => {
-      setConfig((prev) => {
-        const langModules = ['lang-c', 'lang-cpp', 'lang-rust'];
-
-        if (langModules.includes(moduleId)) {
-          // Mutually exclusive single selection for programming language modules
-          const newLang = moduleId === 'lang-cpp' ? 'cpp' : (moduleId === 'lang-rust' ? 'rust' : 'c');
-          const nonLang = prev.selectedModuleIds.filter((id) => !langModules.includes(id));
-          return {
-            ...prev,
-            language: newLang,
-            selectedModuleIds: [moduleId, ...nonLang],
-          };
-        }
-
-        const isSelected = prev.selectedModuleIds.includes(moduleId);
-        let updated: string[];
-
-        if (isSelected) {
-          updated = prev.selectedModuleIds.filter((id) => id !== moduleId);
-        } else {
-          updated = [...prev.selectedModuleIds, moduleId];
-
-          // Auto-enable required dependencies if any
-          const targetModule = modules.find((m) => m.id === moduleId);
-          if (targetModule && targetModule.dependencies) {
-            for (const depId of targetModule.dependencies) {
-              if (!updated.includes(depId)) {
-                updated.push(depId);
-                const depMod = modules.find((m) => m.id === depId);
-                addToast(
-                  `Automatically enabled dependency "${depMod?.name || depId}" required by ${targetModule.name}`,
-                  'info'
-                );
-              }
-            }
-          }
-        }
-
-        return { ...prev, selectedModuleIds: updated };
-      });
-    },
-    [modules, addToast]
+  const moduleName = useCallback(
+    (id: string) => modules.find((m) => m.id === id)?.name || id,
+    [modules]
   );
 
-  const handleRemoveModule = useCallback((moduleId: string) => {
-    setConfig((prev) => {
-      const langModules = ['lang-c', 'lang-cpp', 'lang-rust'];
-      if (langModules.includes(moduleId)) {
-        // If user tries to remove the active language module, reset back to C
-        const nonLang = prev.selectedModuleIds.filter((id) => !langModules.includes(id));
-        return {
-          ...prev,
-          language: 'c',
-          selectedModuleIds: ['lang-c', ...nonLang],
-        };
+  const handleRemoveModule = useCallback(
+    (moduleId: string) => {
+      if (LANG_MODULE_IDS.includes(moduleId)) {
+        // Removing the active language module resets back to C
+        handleChangeConfig({ language: 'c' });
+        return;
       }
-      return {
+      const dependents = modules.filter(
+        (m) => m.id !== moduleId && config.selectedModuleIds.includes(m.id) && m.dependencies?.includes(moduleId)
+      );
+      setConfig((prev) => ({
         ...prev,
         selectedModuleIds: prev.selectedModuleIds.filter((id) => id !== moduleId),
-      };
-    });
-  }, []);
+      }));
+      if (dependents.length > 0) {
+        addToast(
+          `${moduleName(moduleId)} is required by ${dependents.map((m) => m.name).join(', ')}`,
+          'warning'
+        );
+      }
+    },
+    [config.selectedModuleIds, modules, addToast, moduleName, handleChangeConfig]
+  );
+  // Handle module toggling (with transitive dependency resolution and language group exclusivity).
+  // Side effects (toasts) are computed outside the state updater so StrictMode can't duplicate them.
+  const handleToggleModule = useCallback(
+    (moduleId: string) => {
+      if (LANG_MODULE_IDS.includes(moduleId)) {
+        const newLang = moduleId === 'lang-cpp' ? 'cpp' : moduleId === 'lang-rust' ? 'rust' : 'c';
+        handleChangeConfig({ language: newLang });
+        return;
+      }
+
+      const current = config.selectedModuleIds;
+      if (current.includes(moduleId)) {
+        handleRemoveModule(moduleId);
+        return;
+      }
+
+      const { ids, added } = withDependencies([...current, moduleId], modules);
+      setConfig((prev) => ({ ...prev, selectedModuleIds: ids }));
+      if (added.length > 0) {
+        addToast(
+          `Also enabled ${added.map(moduleName).join(', ')} (required by ${moduleName(moduleId)})`,
+          'info'
+        );
+      }
+    },
+    [config.selectedModuleIds, modules, addToast, moduleName, handleChangeConfig, handleRemoveModule]
+  );
+
+  // Switching template swaps the previous template's recommended modules for the new one's,
+  // while keeping modules the user added manually.
+  const handleSelectTemplate = useCallback(
+    (templateId: string) => {
+      const next = DEFAULT_TEMPLATES.find((t) => t.id === templateId);
+      if (!next) return;
+      const prevTpl = DEFAULT_TEMPLATES.find((t) => t.id === config.templateId);
+      const kept = config.selectedModuleIds.filter(
+        (id) => !prevTpl?.recommendedModules.includes(id) || next.recommendedModules.includes(id)
+      );
+      const { ids } = withDependencies(Array.from(new Set([...kept, ...next.recommendedModules])), modules);
+      handleChangeConfig({ templateId, selectedModuleIds: ids });
+    },
+    [config.templateId, config.selectedModuleIds, modules, handleChangeConfig]
+  );
 
   // Action Bar Handlers
   const handleGenerate = useCallback(async () => {
     setIsGenerating(true);
     try {
-      await downloadProjectZip(config, selectedModules, currentBoard);
-      addToast(`Workspace archive "${config.name}.zip" successfully generated!`, 'success');
+      await downloadProjectZip(effectiveConfig, selectedModules, currentBoard, currentRelease);
+      addToast(`Workspace archive "${effectiveConfig.name}.zip" successfully generated!`, 'success');
     } catch (err) {
       console.error('Error generating workspace zip:', err);
       addToast('Failed to generate zip file', 'warning');
     } finally {
       setIsGenerating(false);
     }
-  }, [config, selectedModules, currentBoard, addToast]);
+  }, [effectiveConfig, selectedModules, currentBoard, currentRelease, addToast]);
 
   const handleExplore = useCallback(() => {
     setIsExplorerOpen(true);
   }, []);
 
-  const handleShare = useCallback(() => {
-    const url = `${window.location.origin}${encodeProjectState(config)}`;
+  const handleShare = useCallback(async () => {
+    const url = `${window.location.origin}${encodeProjectState(effectiveConfig)}`;
     window.history.pushState(null, '', url);
-    navigator.clipboard.writeText(url);
-    addToast('Configuration URL copied to clipboard!', 'success');
-  }, [config, addToast]);
+    try {
+      await navigator.clipboard.writeText(url);
+      addToast('Configuration URL copied to clipboard!', 'success');
+    } catch {
+      addToast('Could not access the clipboard — copy the link from the address bar instead.', 'warning');
+    }
+  }, [effectiveConfig, addToast]);
 
   const handleReset = useCallback(() => {
     setConfig(DEFAULT_CONFIG);
+    setResetCounter((c) => c + 1); // remounts editors holding local draft state
     addToast('Configuration reset to defaults', 'info');
   }, [addToast]);
 
@@ -329,10 +371,11 @@ export const App: React.FC = () => {
     <div className="app-root">
       {/* Top Navbar */}
       <Header
-        currentRelease={releases.find((r) => r.tag === config.zephyrVersion)}
+        currentRelease={currentRelease}
         boardsCount={boards.length}
         apiSource={apiSource}
         rateLimitRemaining={rateLimitRemaining}
+        rateLimitLimit={rateLimitLimit}
         onOpenTokenModal={() => setIsTokenModalOpen(true)}
         onRefreshOnline={refreshResources}
         isRefreshing={isRefreshing}
@@ -363,8 +406,11 @@ export const App: React.FC = () => {
               config={config}
               releases={releases}
               currentBoard={currentBoard}
+              boards={boards}
+              boardMissing={boardMissing}
               templates={DEFAULT_TEMPLATES}
               onChangeConfig={handleChangeConfig}
+              onSelectTemplate={handleSelectTemplate}
               onOpenBoardModal={() => setIsBoardModalOpen(true)}
             />
 
@@ -378,6 +424,7 @@ export const App: React.FC = () => {
 
             {/* 3. Kconfig Configuration & Overrides */}
             <KconfigEditor
+              key={resetCounter}
               modules={selectedModules}
               customKconfig={config.customKconfig}
               onChangeCustomKconfig={(custom) => handleChangeConfig({ customKconfig: custom })}
@@ -388,7 +435,7 @@ export const App: React.FC = () => {
 
       {/* Sticky Bottom Action Bar */}
       <ActionBar
-        config={config}
+        config={effectiveConfig}
         board={currentBoard}
         selectedModulesCount={config.selectedModuleIds.length}
         onGenerate={handleGenerate}
@@ -404,6 +451,7 @@ export const App: React.FC = () => {
         onClose={() => setIsBoardModalOpen(false)}
         boards={boards}
         selectedBoardId={config.boardId}
+        selectedBoard={currentBoard}
         onSelectBoard={(board) => handleChangeConfig({ boardId: board.id })}
       />
 
@@ -411,7 +459,7 @@ export const App: React.FC = () => {
         isOpen={isExplorerOpen}
         onClose={() => setIsExplorerOpen(false)}
         files={generatedFiles}
-        config={config}
+        config={effectiveConfig}
         onDownloadZip={handleGenerate}
       />
 

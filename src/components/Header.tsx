@@ -7,6 +7,7 @@ interface HeaderProps {
   boardsCount: number;
   apiSource: 'api' | 'cached' | 'bundled';
   rateLimitRemaining?: number;
+  rateLimitLimit?: number;
   onOpenTokenModal: () => void;
   onRefreshOnline: () => void;
   isRefreshing: boolean;
@@ -17,6 +18,7 @@ export const Header: React.FC<HeaderProps> = ({
   boardsCount,
   apiSource,
   rateLimitRemaining,
+  rateLimitLimit,
   onOpenTokenModal,
   onRefreshOnline,
   isRefreshing,
@@ -47,7 +49,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
             {rateLimitRemaining !== undefined && (
               <span className="ratelimit-tag" title="GitHub API requests remaining this hour">
-                {rateLimitRemaining}/60 reqs
+                {rateLimitRemaining}/{rateLimitLimit ?? 60} reqs
               </span>
             )}
           </div>

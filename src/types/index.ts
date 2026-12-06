@@ -9,8 +9,15 @@ export interface Board {
   popular?: boolean;
   description?: string;
   soc?: string;
+  /** RAM / flash in KiB, from the Twister board definition */
   ram?: number;
   flash?: number;
+  socs?: string[];
+  /** soc/<vendor> directory in the Zephyr tree; selects the HAL module */
+  socVendor?: string;
+  /** Twister "supported" features (gpio, i2c, ble, ...) */
+  features?: string[];
+  simulator?: boolean;
 }
 
 export interface Module {
@@ -34,6 +41,9 @@ export interface Release {
   isBranch?: boolean;
   isLatest?: boolean;
   publishedAt?: string;
+  boardCount?: number;
+  /** zephyr-lang-rust revision pinned by this release's optional manifest */
+  rustRevision?: string;
 }
 
 export interface ProjectTemplate {

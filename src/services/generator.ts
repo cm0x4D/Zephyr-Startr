@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { Board, GeneratedFile, Module, ProjectConfig } from '../types';
+import type { Board, GeneratedFile, Module, ProjectConfig, Release } from '../types';
 
 export function inferBoardDetails(boardId: string): { vendorKey: string; arch: string; name: string } {
   const id = (boardId || '').toLowerCase();
@@ -34,93 +34,69 @@ export function inferBoardDetails(boardId: string): { vendorKey: string; arch: s
   return { vendorKey: 'unknown', arch: 'arm', name: boardId };
 }
 
-export function getVendorHal(vendorKey: string, arch: string): string[] {
-  const vk = (vendorKey || '').toLowerCase();
-  const a = (arch || '').toLowerCase();
+/** HAL modules needed per SoC vendor (the `soc/<vendor>` directory in the Zephyr tree). */
+const SOC_VENDOR_HALS: Record<string, string[]> = {
+  adi: ['hal_adi'],
+  ambiq: ['hal_ambiq'],
+  atmel: ['hal_atmel'],
+  bflb: ['hal_bouffalolab'],
+  espressif: ['hal_espressif'],
+  gd: ['hal_gigadevice'],
+  infineon: ['hal_infineon'],
+  intel: ['hal_intel'],
+  microchip: ['hal_microchip'],
+  nordic: ['hal_nordic'],
+  nuvoton: ['hal_nuvoton'],
+  nxp: ['hal_nxp'],
+  openisa: ['hal_openisa'],
+  quicklogic: ['hal_quicklogic'],
+  raspberrypi: ['hal_rpi_pico'],
+  realtek: ['hal_realtek'],
+  renesas: ['hal_renesas'],
+  sifli: ['hal_sifli'],
+  silabs: ['hal_silabs'],
+  st: ['hal_stm32', 'hal_st'],
+  telink: ['hal_telink'],
+  ti: ['hal_ti'],
+  wch: ['hal_wch'],
+  // Legacy keys used by inferBoardDetails()
+  cypress: ['hal_infineon'],
+};
 
+export function getVendorHal(socVendor: string, arch: string): string[] {
+  const vendor = (socVendor || '').toLowerCase();
+  const a = (arch || '').toLowerCase();
   const hals: string[] = [];
 
-  // ARM architectures (Cortex-M, Cortex-R, Cortex-A) require CMSIS core headers.
-  // In Zephyr, Cortex-M uses cmsis_6 for modern releases (v3.7+, v4.x, main)
-  // while Cortex-A/R and older releases use cmsis. Both are needed to guarantee
-  // cmsis_core.h is present during compilation.
-  if (a === 'arm' || a === 'arm64' || !a) {
-    hals.push('cmsis');
-    hals.push('cmsis_6');
+  // ARM targets need the CMSIS core headers (cmsis_6 on newer releases, cmsis on older ones / Cortex-A/R).
+  if (a === 'arm' || a === 'arm64') {
+    hals.push('cmsis', 'cmsis_6');
   }
-
-  switch (vk) {
-    case 'nordic':
-      hals.push('hal_nordic');
-      break;
-    case 'st':
-      hals.push('hal_stm32');
-      hals.push('hal_st');
-      break;
-    case 'espressif':
-      hals.push('hal_espressif');
-      break;
-    case 'raspberrypi':
-      hals.push('hal_rpi_pico');
-      break;
-    case 'nxp':
-      hals.push('hal_nxp');
-      break;
-    case 'ti':
-      hals.push('hal_ti');
-      break;
-    case 'silabs':
-      hals.push('hal_silabs');
-      break;
-    case 'infineon':
-    case 'cypress':
-      hals.push('hal_infineon');
-      break;
-    case 'atmel':
-    case 'microchip':
-      hals.push('hal_atmel');
-      hals.push('hal_microchip');
-      break;
-    case 'renesas':
-      hals.push('hal_renesas');
-      break;
-    case 'ambiq':
-      hals.push('hal_ambiq');
-      break;
-    case 'gigadevice':
-    case 'gd':
-      hals.push('hal_gigadevice');
-      break;
-    case 'telink':
-      hals.push('hal_telink');
-      break;
-    case 'nuvoton':
-      hals.push('hal_nuvoton');
-      break;
-    case 'adi':
-      hals.push('hal_adi');
-      break;
-    case 'realtek':
-      hals.push('hal_realtek');
-      break;
-    case 'sifli':
-      hals.push('hal_sifli');
-      break;
-    case 'wch':
-      hals.push('hal_wch');
-      break;
-    case 'posix':
-    case 'native':
-      // Host simulator doesn't need external HAL repositories
-      break;
-    default:
-      if (a === 'xtensa') {
-        hals.push('hal_espressif');
-      }
-      break;
+  hals.push(...(SOC_VENDOR_HALS[vendor] || []));
+  // Non-Espressif Xtensa cores (Intel ADSP, NXP DSPs, Cadence sims) use the generic Xtensa HAL
+  if (a === 'xtensa' && vendor !== 'espressif') {
+    hals.push('hal_xtensa');
   }
-
   return hals;
+}
+
+/** Zephyr Rust support module; not part of upstream manifests on every release, so it is declared explicitly. */
+function rustModuleRevision(release?: Release): string {
+  return release?.rustRevision || 'main';
+}
+
+/** The Rust template differs per release, following the upstream zephyr-lang-rust hello_world sample. */
+export function rustTemplateStyle(zephyrVersion: string): 'printk' | 'log' | 'panic' {
+  if (zephyrVersion === 'main') return 'panic';
+  if (/^v?4\.0\./.test(zephyrVersion)) return 'printk';
+  return 'log';
+}
+
+/** Rust support was added in Zephyr 4.0. */
+export function isRustSupported(zephyrVersion: string): boolean {
+  if (zephyrVersion === 'main') return true;
+  const m = zephyrVersion.match(/^v?(\d+)\./);
+  return !!m && Number(m[1]) >= 4;
 }
 
 export const ALL_UPSTREAM_WEST_PROJECTS: string[] = [
@@ -207,15 +183,15 @@ export const ALL_UPSTREAM_WEST_PROJECTS: string[] = [
   'zephyr-xenlib',
 ];
 
-export function generateWestManifest(config: ProjectConfig, modules: Module[], board?: Board): string {
+export function generateWestManifest(config: ProjectConfig, modules: Module[], board?: Board, release?: Release): string {
   const allowlistSet = new Set<string>();
 
   // Determine vendorKey and arch with fallback to boardId inference
   const inferred = inferBoardDetails(config.boardId);
-  const vendorKey = board?.vendorKey || inferred.vendorKey;
-  const arch = board?.arch || inferred.arch;
+  const socVendor = board?.socVendor || board?.vendorKey || inferred.vendorKey;
+  const arch = board && board.arch !== 'unknown' ? board.arch : inferred.arch;
 
-  const hals = getVendorHal(vendorKey, arch);
+  const hals = getVendorHal(socVendor, arch);
   for (const h of hals) {
     allowlistSet.add(h);
   }
@@ -243,7 +219,7 @@ export function generateWestManifest(config: ProjectConfig, modules: Module[], b
   }
 
   return `# West manifest for ${config.name}
-# Generated by Zephyr-Startr (https://github.com/zephyrproject-rtos)
+# Generated by Zephyr-Startr (https://github.com/cm0x4D/Zephyr-Startr)
 # NOTE: Required modules for selected CPU / architecture and features are allowlisted.
 # All other upstream Zephyr modules are commented out below. Uncomment any module as needed.
 # Use 'west update -n' to perform shallow copies of the repositories.
@@ -260,7 +236,17 @@ manifest:
       import:
         # Active modules (${activeProjects.length}): ${activeProjects.join(', ')}
         name-allowlist:
-${allowlistYaml}
+${allowlistYaml}${
+    config.language === 'rust'
+      ? `
+    # Rust language support (experimental)
+    - name: zephyr-lang-rust
+      remote: zephyrproject-rtos
+      revision: ${rustModuleRevision(release)}
+      path: modules/lang/rust
+`
+      : ''
+  }
   self:
     path: app
 `;
@@ -309,7 +295,10 @@ export function generatePrjConf(config: ProjectConfig, modules: Module[]): strin
       seenKconfig.add(kc);
     }
   } else if (lang === 'rust') {
-    const rustConfigs = ['CONFIG_RUST=y'];
+    const rustConfigs =
+      rustTemplateStyle(config.zephyrVersion) === 'printk'
+        ? ['CONFIG_RUST=y']
+        : ['CONFIG_RUST=y', 'CONFIG_RUST_ALLOC=y', 'CONFIG_LOG=y', 'CONFIG_MAIN_STACK_SIZE=4096'];
     categoryMap.set('Programming Language (Rust)', rustConfigs);
     for (const kc of rustConfigs) {
       seenKconfig.add(kc);
@@ -362,10 +351,21 @@ export function generatePrjConf(config: ProjectConfig, modules: Module[]): strin
   return lines.join('\n');
 }
 
+/** Emits LOG_<LEVEL>(...) when the logging module is enabled, otherwise an equivalent printk(...). */
+function makeLogger(hasLogging: boolean) {
+  return (level: 'INF' | 'WRN' | 'ERR', fmt: string, args = ''): string => {
+    const tail = args ? `, ${args}` : '';
+    if (hasLogging) return `LOG_${level}("${fmt}"${tail});`;
+    const prefix = level === 'ERR' ? 'Error: ' : level === 'WRN' ? 'Warning: ' : '';
+    return `printk("${prefix}${fmt}\\n"${tail});`;
+  };
+}
+
 export function generateMainC(config: ProjectConfig, modules: Module[], board?: Board): string {
   const moduleIds = new Set(modules.map((m) => m.id));
   const boardId = board ? board.id : config.boardId;
   const boardName = board ? board.name : config.boardId;
+  const log = makeLogger(moduleIds.has('logging'));
 
   const includes = new Set<string>(['<zephyr/kernel.h>']);
 
@@ -480,40 +480,40 @@ SHELL_CMD_REGISTER(app, &sub_app, "Application commands", NULL);
 
   if (moduleIds.has('usb_device') || moduleIds.has('usb_cdc_acm')) {
     code += `\tif (usb_enable(NULL)) {\n`;
-    code += `\t\tLOG_ERR("Failed to enable USB device");\n`;
+    code += `\t\t${log('ERR', 'Failed to enable USB device')}\n`;
     code += `\t\treturn -1;\n`;
     code += `\t}\n`;
-    code += `\tLOG_INF("USB device initialized");\n\n`;
+    code += `\t${log('INF', 'USB device initialized')}\n\n`;
   }
 
   if (moduleIds.has('settings')) {
     code += `\tint ret_settings = settings_subsys_init();\n`;
     code += `\tif (ret_settings) {\n`;
-    code += `\t\tLOG_WRN("Settings subsys init failed: %d", ret_settings);\n`;
+    code += `\t\t${log('WRN', 'Settings subsys init failed: %d', 'ret_settings')}\n`;
     code += `\t}\n\n`;
   }
 
   if (moduleIds.has('bluetooth')) {
     code += `\tint err_bt = bt_enable(NULL);\n`;
     code += `\tif (err_bt) {\n`;
-    code += `\t\tLOG_ERR("Bluetooth init failed (err %d)", err_bt);\n`;
+    code += `\t\t${log('ERR', 'Bluetooth init failed (err %d)', 'err_bt')}\n`;
     code += `\t\treturn -1;\n`;
     code += `\t}\n`;
-    code += `\tLOG_INF("Bluetooth LE stack initialized");\n\n`;
+    code += `\t${log('INF', 'Bluetooth LE stack initialized')}\n\n`;
   }
 
   if (hasGpio && config.templateId === 'blinky') {
     code += `\tint ret;\n`;
     code += `\tif (!gpio_is_ready_dt(&led)) {\n`;
-    code += `\t\tLOG_ERR("Error: LED device %s is not ready", led.port->name);\n`;
+    code += `\t\t${log('ERR', 'LED device %s is not ready', 'led.port->name')}\n`;
     code += `\t\treturn 0;\n`;
     code += `\t}\n\n`;
     code += `\tret = gpio_pin_configure_dt(&led, GPIO_OUTPUT_ACTIVE);\n`;
     code += `\tif (ret < 0) {\n`;
-    code += `\t\tLOG_ERR("Error %d: failed to configure LED pin", ret);\n`;
+    code += `\t\t${log('ERR', 'Failed to configure LED pin (err %d)', 'ret')}\n`;
     code += `\t\treturn 0;\n`;
     code += `\t}\n\n`;
-    code += `\tLOG_INF("Blinky started, toggling LED every %d ms", SLEEP_TIME_MS);\n\n`;
+    code += `\t${log('INF', 'Blinky started, toggling LED every %d ms', 'SLEEP_TIME_MS')}\n\n`;
   }
 
   code += `\tuint32_t count = 0;\n`;
@@ -541,6 +541,7 @@ export function generateMainCpp(config: ProjectConfig, modules: Module[], board?
   const moduleIds = new Set(modules.map((m) => m.id));
   const boardId = board ? board.id : config.boardId;
   const boardName = board ? board.name : config.boardId;
+  const log = makeLogger(moduleIds.has('logging'));
 
   const includes = new Set<string>(['<zephyr/kernel.h>']);
 
@@ -620,27 +621,27 @@ static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(LED0_NODE, gpios);
 
   if (moduleIds.has('usb_device') || moduleIds.has('usb_cdc_acm')) {
     code += `\t\tif (usb_enable(NULL)) {\n`;
-    code += `\t\t\tLOG_ERR("Failed to enable USB device");\n`;
+    code += `\t\t\t${log('ERR', 'Failed to enable USB device')}\n`;
     code += `\t\t} else {\n`;
-    code += `\t\t\tLOG_INF("USB device initialized");\n`;
+    code += `\t\t\t${log('INF', 'USB device initialized')}\n`;
     code += `\t\t}\n\n`;
   }
 
   if (moduleIds.has('bluetooth')) {
     code += `\t\tint err = bt_enable(NULL);\n`;
     code += `\t\tif (err) {\n`;
-    code += `\t\t\tLOG_ERR("Bluetooth init failed (err %d)", err);\n`;
+    code += `\t\t\t${log('ERR', 'Bluetooth init failed (err %d)', 'err')}\n`;
     code += `\t\t} else {\n`;
-    code += `\t\t\tLOG_INF("Bluetooth LE stack initialized");\n`;
+    code += `\t\t\t${log('INF', 'Bluetooth LE stack initialized')}\n`;
     code += `\t\t}\n\n`;
   }
 
   if (hasGpio && config.templateId === 'blinky') {
     code += `\t\tif (!gpio_is_ready_dt(&led)) {\n`;
-    code += `\t\t\tLOG_ERR("Error: LED device is not ready");\n`;
+    code += `\t\t\t${log('ERR', 'LED device is not ready')}\n`;
     code += `\t\t} else {\n`;
     code += `\t\t\tgpio_pin_configure_dt(&led, GPIO_OUTPUT_ACTIVE);\n`;
-    code += `\t\t\tLOG_INF("Blinky started (C++), toggling every %d ms", SLEEP_TIME_MS);\n`;
+    code += `\t\t\t${log('INF', 'Blinky started (C++), toggling every %d ms', 'SLEEP_TIME_MS')}\n`;
     code += `\t\t}\n\n`;
   }
 
@@ -666,48 +667,63 @@ static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(LED0_NODE, gpios);
 }
 
 export function generateCargoToml(config: ProjectConfig): string {
-  const safeName = config.name.replace(/[^a-zA-Z0-9_]/g, '_');
-  return `[package]
-name = "${safeName}"
+  const style = rustTemplateStyle(config.zephyrVersion);
+  const deps = ['zephyr = "0.1.0"'];
+  if (style !== 'printk') deps.push('log = "0.4.22"');
+  if (style === 'panic') deps.push('zephyr-panic = "0.1.0"');
+  return `# Rust support in Zephyr is experimental.
+[package]
+# Zephyr's Rust integration currently requires the crate to be named "rustapp".
+name = "rustapp"
 version = "0.1.0"
 edition = "2021"
+description = "${config.name}"
 
 [lib]
 crate-type = ["staticlib"]
 
 [dependencies]
-# zephyr = "0.1.0"
+${deps.join('\n')}
 `;
 }
 
 export function generateLibRs(config: ProjectConfig, board?: Board): string {
   const boardId = board ? board.id : config.boardId;
   const boardName = board ? board.name : config.boardId;
-
-  return `//! ${config.name} (Rust)
+  const style = rustTemplateStyle(config.zephyrVersion);
+  const header = `//! ${config.name} (Rust, experimental)
 //! Generated by Zephyr-Startr for ${boardName} (${boardId})
 //! SPDX-License-Identifier: Apache-2.0
 
 #![no_std]
+`;
 
-use core::panic::PanicInfo;
+  if (style === 'printk') {
+    return `${header}
+extern crate zephyr;
 
-/// Application entry point invoked by Zephyr RTOS C runtime startup
+use zephyr::printkln;
+
+/// Application entry point, called by Zephyr's C runtime.
 #[no_mangle]
-pub extern "C" fn rust_main() {
-    let mut count: u32 = 0;
-
-    // Heartbeat loop
-    loop {
-        count = count.wrapping_add(1);
-        // Note: Call Zephyr kernel C functions via FFI bindings or the zephyr crate.
-    }
+extern "C" fn rust_main() {
+    printkln!("Hello from ${config.name} on {}", zephyr::kconfig::CONFIG_BOARD);
 }
+`;
+  }
 
-/// Panic handler for bare-metal no_std execution
-#[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
-    loop {}
+  return `${header}
+use log::info;
+${style === 'panic' ? '\nuse zephyr_panic as _;\n' : ''}
+/// Application entry point, called by Zephyr's C runtime.
+#[no_mangle]
+extern "C" fn rust_main() {
+    // SAFETY: called once at startup, before any Rust threads exist.
+    unsafe {
+        zephyr::set_logger().unwrap();
+    }
+
+    info!("Hello from ${config.name} on {}", zephyr::kconfig::CONFIG_BOARD);
 }
 `;
 }
@@ -766,7 +782,14 @@ export function generateReadmeMd(config: ProjectConfig, modules: Module[], board
   const isStandalone = config.workspaceType !== 'application';
   const lang = config.language || 'c';
 
-  const langLabel = lang === 'cpp' ? 'C++ (C++17)' : (lang === 'rust' ? 'Rust' : 'C (C99/C11)');
+  const espressifNote =
+    (board?.socVendor || inferred.vendorKey) === 'espressif'
+      ? `
+> **Espressif:** Wi-Fi and Bluetooth need binary blobs. Fetch them once with \`west blobs fetch hal_espressif\`.
+`
+      : '';
+
+  const langLabel = lang === 'cpp' ? 'C++ (C++17)' : (lang === 'rust' ? 'Rust (experimental)' : 'C (C99/C11)');
   const mainSourceFile = lang === 'cpp' ? 'main.cpp' : (lang === 'rust' ? 'src/lib.rs' : 'main.c');
 
   let modsTable = '| Module | Category | Required West Projects | Description |\n|---|---|---|---|\n';
@@ -787,8 +810,10 @@ This project is configured for **Modern C++ (C++17)** development with Zephyr RT
 - The Zephyr toolchain automatically links C++ runtime support and standard libraries (\`libc++\` / \`libstdc++\`).
 `
     : (lang === 'rust'
-      ? `### Programming Language: Embedded Rust
-This project is configured for **Embedded Rust** development integrated with Zephyr RTOS:
+      ? `### Programming Language: Embedded Rust (experimental)
+> **Warning:** Rust support in Zephyr is experimental. APIs change between releases and not every board, subsystem or driver is usable from Rust yet.
+
+This project uses the [zephyr-lang-rust](https://github.com/zephyrproject-rtos/zephyr-lang-rust) module (declared in \`west.yml\`):
 - Source entry point: \`${isStandalone ? 'app/' : ''}src/lib.rs\`
 - Manifest: \`${isStandalone ? 'app/' : ''}Cargo.toml\`
 - Kconfig option: \`CONFIG_RUST=y\`
@@ -837,7 +862,7 @@ Zephyr RTOS dedicated workspace configured for **${boardName}** (\`${boardId}\`)
 |:---|:---|:---|:---|:---|:---|
 | **${boardName}** (\`${boardId}\`) | \`${arch.toUpperCase()}\` | ${vendor} | \`${langLabel}\` | \`${config.zephyrVersion || 'main'}\` | **Dedicated Workspace** |
 
-> Generated on the fly by **[Zephyr-Startr](https://start.zephyrproject.io)** — Fast project generator for Zephyr RTOS.
+> Generated on the fly by **[Zephyr-Startr](https://github.com/cm0x4D/Zephyr-Startr)** — Fast project generator for Zephyr RTOS.
 
 ---
 
@@ -927,7 +952,7 @@ pip install -r zephyr/scripts/requirements.txt
 ---
 
 ### 4. Build the Application
-
+${espressifNote}
 Ensure your Python virtual environment is active (\`source .venv/bin/activate\`), then compile the application from the workspace root:
 
 \`\`\`bash
@@ -1016,7 +1041,7 @@ Zephyr RTOS application configured for **${boardName}** (\`${boardId}\`).
 |:---|:---|:---|:---|:---|:---|
 | **${boardName}** (\`${boardId}\`) | \`${arch.toUpperCase()}\` | ${vendor} | \`${langLabel}\` | \`${config.zephyrVersion || 'main'}\` | **Application Only (Existing Workspace)** |
 
-> Generated on the fly by **[Zephyr-Startr](https://start.zephyrproject.io)** — Fast project generator for Zephyr RTOS.
+> Generated on the fly by **[Zephyr-Startr](https://github.com/cm0x4D/Zephyr-Startr)** — Fast project generator for Zephyr RTOS.
 
 ---
 
@@ -1057,7 +1082,7 @@ west update -n
 ---
 
 ### 3. Build the Application
-
+${espressifNote}
 From the root of your Zephyr workspace, compile the application targeting **${boardName}**:
 
 \`\`\`bash
@@ -1116,7 +1141,7 @@ ${appFileTree}
 `;
 }
 
-export function generateAllFiles(config: ProjectConfig, modules: Module[], board?: Board): GeneratedFile[] {
+export function generateAllFiles(config: ProjectConfig, modules: Module[], board?: Board, release?: Release): GeneratedFile[] {
   const isStandalone = config.workspaceType !== 'application';
   const lang = config.language || 'c';
   const prefix = isStandalone ? 'app/' : '';
@@ -1140,7 +1165,7 @@ export function generateAllFiles(config: ProjectConfig, modules: Module[], board
     files.push({
       path: 'app/west.yml',
       name: 'west.yml',
-      content: generateWestManifest(config, modules, board),
+      content: generateWestManifest(config, modules, board, release),
       language: 'yaml',
     });
   }
@@ -1198,11 +1223,11 @@ export function generateAllFiles(config: ProjectConfig, modules: Module[], board
   return files;
 }
 
-export async function downloadProjectZip(config: ProjectConfig, modules: Module[], board?: Board): Promise<void> {
+export async function downloadProjectZip(config: ProjectConfig, modules: Module[], board?: Board, release?: Release): Promise<void> {
   const zip = new JSZip();
   const folder = zip.folder(config.name) || zip;
 
-  const files = generateAllFiles(config, modules, board);
+  const files = generateAllFiles(config, modules, board, release);
   for (const f of files) {
     folder.file(f.path, f.content);
   }

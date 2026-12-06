@@ -5,6 +5,9 @@ export function encodeProjectState(config: ProjectConfig): string {
   params.set('name', config.name);
   params.set('version', config.zephyrVersion);
   params.set('board', config.boardId);
+  if (config.templateId) {
+    params.set('template', config.templateId);
+  }
   if (config.language) {
     params.set('lang', config.language);
   }
@@ -32,7 +35,7 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
     const modulesStr = params.get('modules');
     const kconfigStr = params.get('kconfig');
 
-    if (!name && !version && !board && !modulesStr && !workspace && !lang) {
+    if (!name && !version && !board && !template && !modulesStr && !workspace && !lang) {
       return null;
     }
 

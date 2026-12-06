@@ -664,6 +664,36 @@
   transform: translateY(-1px);
 }
 
+.lang-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.lang-card-header .pill-badge {
+  margin-left: 0.4rem;
+  margin-right: auto;
+}
+
+.inline-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: var(--radius-sm);
+  background: var(--warning-bg);
+  color: #fcd34d;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.inline-warning svg {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
 .lang-card.selected {
   border-color: var(--accent);
   background-color: rgba(99, 102, 241, 0.15);

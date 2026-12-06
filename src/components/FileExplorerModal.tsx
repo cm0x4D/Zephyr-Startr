@@ -17,7 +17,7 @@ export const FileExplorerModal: React.FC<FileExplorerModalProps> = ({
   config,
   onDownloadZip,
 }) => {
-  const [activeFilePath, setActiveFilePath] = useState<string>('prj.conf');
+  const [activeFilePath, setActiveFilePath] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -32,7 +32,8 @@ export const FileExplorerModal: React.FC<FileExplorerModalProps> = ({
     }
   }, [isOpen, onClose]);
 
-  const activeFile = files.find((f) => f.path === activeFilePath) || files[0];
+  const activeFile =
+    files.find((f) => f.path === activeFilePath) || files.find((f) => f.name === 'prj.conf') || files[0];
 
   const handleCopy = () => {
     if (activeFile) {

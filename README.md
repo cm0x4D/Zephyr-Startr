@@ -15,11 +15,11 @@ No backend server is required — everything runs entirely client-side and can b
 * **Multi-Language Support (C, C++, Rust)**:
   * **C (Standard)**: Native embedded C99/C11/C23 application code (`main.c`) utilizing Zephyr kernel APIs.
   * **C++ (Modern)**: Embedded C++17/C++20 (`main.cpp`) with `CONFIG_CPP=y`, classes, and standard C++ libraries (`libstdc++` / `libc++`).
-  * **Rust (Embedded)**: Bare-metal `no_std` systems programming (`src/lib.rs`, `Cargo.toml`) integrated with Zephyr RTOS via `CONFIG_RUST=y`.
-* **1,750+ Verified Hardware Boards**:
-  Search and filter across all official Zephyr dev boards and targets (ARM, RISC-V, Xtensa, x86, POSIX Simulator) with instant search, vendor chips, and architecture badges.
-* **Online Sync with Resilient Offline Fallback**:
-  Queries the latest official Zephyr releases and boards from the GitHub API on load, while bundling an offline database to ensure zero downtime even if GitHub rate limits are reached.
+  * **Rust (Embedded, experimental)**: `no_std` application (`src/lib.rs`, `Cargo.toml`) using the [zephyr-lang-rust](https://github.com/zephyrproject-rtos/zephyr-lang-rust) module. Requires Zephyr 4.0+.
+* **Per-Release Board Lists**:
+  Every supported Zephyr release (4.0 and newer, plus the 3.7 LTS) and `main` gets its own board list, generated from the Zephyr tree (`board.yml` + Twister board files). Targets are exact `west build -b` identifiers, and the HAL module is chosen from the board's SoC.
+* **Releases**:
+  Queries the latest Zephyr releases from the GitHub API on load, falling back to the list generated at build time.
 * **Fast, Intuitive UX**:
   * **Interactive Explorer (`Ctrl + Space`)**: View file tree and syntax-highlighted code preview before downloading.
   * **One-Click Generate (`Ctrl + ⏎`)**: Creates and downloads `{projectName}.zip` on the fly using JSZip.
@@ -36,9 +36,11 @@ No backend server is required — everything runs entirely client-side and can b
 zephyr-startr/
 ├── public/
 │   └── data/
-│       ├── boards.json       # 1,755 verified boards dataset
-│       ├── modules.json      # 46 embedded subsystems and drivers catalog
-│       └── releases.json     # Official Zephyr release tags & LTS markers
+│       ├── boards/           # generated: one board list per release (<tag>.json)
+│       ├── modules.json      # embedded subsystems and drivers catalog
+│       └── releases.json     # generated: supported releases & LTS markers
+├── scripts/
+│   └── generate-data.mjs     # builds releases.json + boards/ from the Zephyr git tree
 ├── src/
 │   ├── components/
 │   │   ├── ActionBar.tsx     # Sticky footer with Generate, Explore, Share, Reset
@@ -72,6 +74,10 @@ zephyr-startr/
 ```bash
 # 1. Install dependencies
 npm install
+
+# (dev and build run `npm run data` first: it generates the release and board data
+#  from the Zephyr repository. First run ~1 min; afterwards only `main` is refreshed daily.
+#  Set GITHUB_TOKEN to avoid GitHub API rate limits.)
 
 # 2. Start Vite development server
 npm run dev

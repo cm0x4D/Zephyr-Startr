@@ -6,6 +6,9 @@ on:
       - main
       - master
   workflow_dispatch:
+  # Daily refresh: picks up new Zephyr releases and boards added on main
+  schedule:
+    - cron: '17 4 * * *'
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
@@ -38,8 +41,18 @@ jobs:
       - name: Run linter
         run: npm run lint
 
-      - name: Build production bundle
+      # Board lists of release tags never change, so keep them between runs
+      - name: Restore generated Zephyr data
+        uses: actions/cache@v4
+        with:
+          path: public/data/boards
+          key: zephyr-data-${{ github.run_id }}
+          restore-keys: zephyr-data-
+
+      - name: Build production bundle (generates releases and per-release board lists)
         run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

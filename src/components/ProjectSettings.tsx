@@ -1,30 +1,32 @@
 import React, { useMemo } from 'react';
-import { Cpu, Layers, Check, ChevronDown, Package, FileCode2, HelpCircle } from 'lucide-react';
+import { Cpu, Layers, Check, ChevronDown, Package, FileCode2, HelpCircle, AlertTriangle } from 'lucide-react';
+import { isRustSupported } from '../services/generator';
 import type { Board, ProjectConfig, ProjectTemplate, Release } from '../types';
 
 interface ProjectSettingsProps {
   config: ProjectConfig;
   releases: Release[];
   currentBoard?: Board;
+  boards: Board[];
+  /** The selected board id does not exist in the selected release */
+  boardMissing: boolean;
   templates: ProjectTemplate[];
   onChangeConfig: (updates: Partial<ProjectConfig>) => void;
+  onSelectTemplate: (templateId: string) => void;
   onOpenBoardModal: () => void;
 }
 
-const POPULAR_BOARDS = [
-  { id: 'nrf52840dk/nrf52840', label: 'Nordic nRF52840 DK', vendor: 'Nordic' },
-  { id: 'esp32_devkitc_wroom', label: 'ESP32 DevKitC', vendor: 'Espressif' },
-  { id: 'nucleo_f401re', label: 'STM32 Nucleo F401RE', vendor: 'ST' },
-  { id: 'rpi_pico', label: 'Raspberry Pi Pico', vendor: 'Raspberry Pi' },
-  { id: 'native_sim', label: 'POSIX Simulator', vendor: 'Linux/macOS' },
-];
+const MAX_POPULAR_CHIPS = 6;
 
 export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
   config,
   releases,
   currentBoard,
+  boards,
+  boardMissing,
   templates,
   onChangeConfig,
+  onSelectTemplate,
   onOpenBoardModal,
 }) => {
   // Key releases to display prominently: main (Dev), latest (v4.5.0), previous stable, and latest LTS
@@ -49,6 +51,9 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
     }
     return result;
   }, [releases]);
+
+  const popularBoards = useMemo(() => boards.filter((b) => b.popular).slice(0, MAX_POPULAR_CHIPS), [boards]);
+  const rustSupported = isRustSupported(config.zephyrVersion);
 
   const otherReleases = useMemo(() => {
     const prominentTags = new Set(prominentReleases.map((r) => r.tag));
@@ -266,15 +271,29 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
               type="button"
               className={`lang-card ${config.language === 'rust' ? 'selected' : ''}`}
               onClick={() => onChangeConfig({ language: 'rust' })}
+              disabled={!rustSupported && config.language !== 'rust'}
+              title={rustSupported ? undefined : 'Rust support requires Zephyr 4.0 or newer'}
             >
               <div className="lang-card-header">
                 <span className="lang-title">Rust Language</span>
+                <span className="pill-badge dev">Experimental</span>
                 {config.language === 'rust' && <Check className="icon-xs text-accent" />}
               </div>
               <span className="lang-sub">Bare-Metal no_std</span>
               <p className="lang-desc">Memory-safe systems programming (<code>src/lib.rs</code>, <code>Cargo.toml</code>) with <code>CONFIG_RUST=y</code>.</p>
             </button>
           </div>
+
+          {config.language === 'rust' && (
+            <div className="inline-warning">
+              <AlertTriangle className="icon-xs" />
+              <span>
+                {rustSupported
+                  ? 'Rust support in Zephyr is experimental: APIs change between releases and many subsystems are not yet usable from Rust. The generated project is a minimal hello-world.'
+                  : `Rust is not available in Zephyr ${config.zephyrVersion}. Choose Zephyr 4.0 or newer, or switch to C / C++.`}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Target Board */}
@@ -286,7 +305,7 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
               className="btn-link-action"
               onClick={onOpenBoardModal}
             >
-              Browse all 1,750+ boards →
+              Browse all {boards.length.toLocaleString()} boards →
             </button>
           </div>
 
@@ -304,8 +323,23 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
                 </div>
                 {currentBoard && (
                   <p className="board-preview-sub">
-                    {currentBoard.vendor} • {currentBoard.arch.toUpperCase()} Architecture
-                    {currentBoard.description ? ` • ${currentBoard.description}` : ''}
+                    {[
+                      currentBoard.vendor,
+                      currentBoard.arch.toUpperCase(),
+                      currentBoard.socs?.join(', '),
+                      currentBoard.flash ? `${currentBoard.flash} KiB flash` : '',
+                      currentBoard.ram ? `${currentBoard.ram} KiB RAM` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')}
+                  </p>
+                )}
+                {boardMissing && (
+                  <p className="inline-warning">
+                    <AlertTriangle className="icon-xs" />
+                    <span>
+                      This board is not available in Zephyr {config.zephyrVersion}. Pick another board or release.
+                    </span>
                   </p>
                 )}
               </div>
@@ -323,14 +357,14 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
           {/* Quick-pick popular boards */}
           <div className="quick-boards">
             <span className="quick-label">Popular:</span>
-            {POPULAR_BOARDS.map((pb) => (
+            {popularBoards.map((pb) => (
               <button
                 key={pb.id}
                 type="button"
-                className={`quick-chip ${config.boardId === pb.id ? 'active' : ''}`}
+                className={`quick-chip ${currentBoard?.id === pb.id ? 'active' : ''}`}
                 onClick={() => onChangeConfig({ boardId: pb.id })}
               >
-                {pb.label}
+                {pb.name}
               </button>
             ))}
           </div>
@@ -348,16 +382,7 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
                 <div
                   key={tpl.id}
                   className={`template-card ${isSelected ? 'selected' : ''}`}
-                  onClick={() => {
-                    // Update template and preselect recommended modules
-                    const updatedModuleIds = Array.from(
-                      new Set([...config.selectedModuleIds, ...tpl.recommendedModules])
-                    );
-                    onChangeConfig({
-                      templateId: tpl.id,
-                      selectedModuleIds: updatedModuleIds,
-                    });
-                  }}
+                  onClick={() => onSelectTemplate(tpl.id)}
                 >
                   <div className="template-header">
                     <span className="template-name">{tpl.name}</span>

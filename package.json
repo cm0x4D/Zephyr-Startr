@@ -4,7 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "data": "node scripts/generate-data.mjs",
+    "predev": "npm run data",
     "dev": "vite",
+    "prebuild": "npm run data",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"

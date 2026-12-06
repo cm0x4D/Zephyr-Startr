@@ -2,11 +2,15 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Search, X, Check, CircuitBoard } from 'lucide-react';
 import type { Board } from '../types';
 
+const MAX_RESULTS = 100;
+const MAX_VENDOR_CHIPS = 8;
+
 interface BoardModalProps {
   isOpen: boolean;
   onClose: () => void;
   boards: Board[];
   selectedBoardId: string;
+  selectedBoard?: Board;
   onSelectBoard: (board: Board) => void;
 }
 
@@ -15,6 +19,7 @@ export const BoardModal: React.FC<BoardModalProps> = ({
   onClose,
   boards,
   selectedBoardId,
+  selectedBoard,
   onSelectBoard,
 }) => {
   const [query, setQuery] = useState('');
@@ -33,20 +38,22 @@ export const BoardModal: React.FC<BoardModalProps> = ({
     }
   }, [isOpen, onClose]);
 
-  // Extract popular vendors
-  const topVendors = [
-    'All',
-    'Nordic Semiconductor',
-    'STMicroelectronics',
-    'Espressif Systems',
-    'Raspberry Pi',
-    'NXP Semiconductors',
-    'Texas Instruments',
-    'Silicon Labs',
-    'POSIX / Simulator',
-  ];
+  // Vendor and architecture filters derived from the loaded release's boards
+  const topVendors = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of boards) counts.set(b.vendor, (counts.get(b.vendor) || 0) + 1);
+    const top = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, MAX_VENDOR_CHIPS)
+      .map(([v]) => v);
+    return ['All', ...top];
+  }, [boards]);
 
-  const architectures = ['All', 'arm', 'riscv', 'xtensa', 'x86', 'posix'];
+  const architectures = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of boards) if (b.arch !== 'unknown') counts.set(b.arch, (counts.get(b.arch) || 0) + 1);
+    return ['All', ...Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([a]) => a)];
+  }, [boards]);
 
   const filteredBoards = useMemo(() => {
     const q = query.toLowerCase().trim();
@@ -62,6 +69,7 @@ export const BoardModal: React.FC<BoardModalProps> = ({
         b.name.toLowerCase().includes(q) ||
         b.id.toLowerCase().includes(q) ||
         b.vendor.toLowerCase().includes(q) ||
+        (b.socs ?? []).some((soc) => soc.toLowerCase().includes(q)) ||
         (b.description && b.description.toLowerCase().includes(q))
       );
     });
@@ -117,7 +125,7 @@ export const BoardModal: React.FC<BoardModalProps> = ({
                   className={`chip ${selectedVendor === vendor ? 'active' : ''}`}
                   onClick={() => setSelectedVendor(vendor)}
                 >
-                  {vendor === 'Nordic Semiconductor' ? 'Nordic' : vendor === 'STMicroelectronics' ? 'STM32' : vendor === 'Espressif Systems' ? 'Espressif' : vendor}
+                  {vendor}
                 </button>
               ))}
             </div>
@@ -141,12 +149,14 @@ export const BoardModal: React.FC<BoardModalProps> = ({
         </div>
 
         <div className="modal-results-count">
-          Showing {filteredBoards.length.toLocaleString()} of {boards.length.toLocaleString()} boards
+          {filteredBoards.length > MAX_RESULTS
+            ? `Showing first ${MAX_RESULTS} of ${filteredBoards.length.toLocaleString()} matching boards — refine your search to narrow down`
+            : `Showing ${filteredBoards.length.toLocaleString()} of ${boards.length.toLocaleString()} boards`}
         </div>
 
         <div className="board-grid">
-          {filteredBoards.slice(0, 100).map((board) => {
-            const isSelected = board.id === selectedBoardId;
+          {filteredBoards.slice(0, MAX_RESULTS).map((board) => {
+            const isSelected = board.id === selectedBoardId || board.id === selectedBoard?.id;
             return (
               <div
                 key={board.id}
@@ -169,6 +179,13 @@ export const BoardModal: React.FC<BoardModalProps> = ({
                 </div>
 
                 {board.description && <p className="board-card-desc">{board.description}</p>}
+                {!board.description && board.socs && board.socs.length > 0 && (
+                  <p className="board-card-desc">
+                    SoC: {board.socs.join(', ')}
+                    {board.flash ? ` • ${board.flash} KiB flash` : ''}
+                    {board.ram ? ` • ${board.ram} KiB RAM` : ''}
+                  </p>
+                )}
 
                 <div className="board-card-tags">
                   <span className="tag-vendor">{board.vendor}</span>
@@ -199,7 +216,7 @@ export const BoardModal: React.FC<BoardModalProps> = ({
 
         <div className="modal-footer">
           <span className="text-muted text-sm">
-            Can't find a custom board? You can always enter any custom board target identifier directly.
+            Boards are listed by their <code>west build -b</code> target.
           </span>
           <button type="button" className="btn-secondary" onClick={onClose}>
             Done

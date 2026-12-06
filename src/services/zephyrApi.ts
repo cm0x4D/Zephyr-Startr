@@ -55,181 +55,133 @@ export function compareSemverDesc(a: string, b: string): number {
   return patchB - patchA;
 }
 
-export async function fetchReleases(): Promise<{ releases: Release[]; source: 'api' | 'cached' | 'bundled'; rateLimitRemaining?: number }> {
+// Supported LTS series (older LTS lines predate hardware model v2 and are end-of-life)
+const LTS_TAG_RE = /^v?3\.7\./;
+const MIN_MAJOR = 4;
+const RELEASES_CACHE_KEY = 'zephyr_startr_cached_releases';
+
+/** Releases offered by the app: >= 4.0 plus supported LTS, no release candidates. */
+export function isSupportedRelease(tag: string): boolean {
+  if (tag === 'main') return true;
+  if (!/^v?\d+\.\d+\.\d+$/.test(tag)) return false;
+  return parseSemver(tag)[0] >= MIN_MAJOR || LTS_TAG_RE.test(tag);
+}
+
+async function fetchBundledReleases(): Promise<Release[]> {
   try {
-    const res = await fetch(`${GITHUB_API_BASE}/repos/zephyrproject-rtos/zephyr/releases?per_page=30`, {
+    const res = await fetch('./data/releases.json');
+    if (res.ok) return await res.json();
+  } catch {
+    // fall through
+  }
+  return [];
+}
+
+export async function fetchReleases(): Promise<{
+  releases: Release[];
+  source: 'api' | 'cached' | 'bundled';
+  rateLimitRemaining?: number;
+  rateLimitLimit?: number;
+}> {
+  // The bundled list is generated at build time and carries per-release metadata (board count, Rust revision)
+  const bundled = await fetchBundledReleases();
+  const bundledByTag = new Map(bundled.map((r) => [r.tag, r]));
+
+  try {
+    const res = await fetch(`${GITHUB_API_BASE}/repos/zephyrproject-rtos/zephyr/releases?per_page=50`, {
       headers: getAuthHeaders(),
     });
-
-    const rateLimit = res.headers.get('x-ratelimit-remaining');
-    const remaining = rateLimit ? parseInt(rateLimit, 10) : undefined;
+    const remainingHeader = res.headers.get('x-ratelimit-remaining');
+    const limitHeader = res.headers.get('x-ratelimit-limit');
+    const rateLimitRemaining = remainingHeader ? parseInt(remainingHeader, 10) : undefined;
+    const rateLimitLimit = limitHeader ? parseInt(limitHeader, 10) : undefined;
 
     if (res.ok) {
-      const data = await res.json();
-      const releases: Release[] = [
-        {
-          tag: 'main',
-          name: 'Zephyr main (Development)',
-          isBranch: true,
-        },
-      ];
-
-      const tagReleases: Release[] = [];
-      for (const r of data) {
-        const tag = r.tag_name || '';
-        if (!tag || tag.includes('-rc')) continue;
-        const isLts = tag.includes('3.7') || tag.includes('3.4') || tag.includes('2.7');
-        tagReleases.push({
-          tag,
-          name: r.name || `Zephyr ${tag}`,
-          lts: isLts,
+      const data: { tag_name?: string; name?: string; published_at?: string; draft?: boolean; prerelease?: boolean }[] =
+        await res.json();
+      const tagReleases: Release[] = data
+        .filter((r) => r.tag_name && !r.draft && !r.prerelease && isSupportedRelease(r.tag_name))
+        .map((r) => ({
+          ...bundledByTag.get(r.tag_name!),
+          tag: r.tag_name!,
+          name: (r.name || `Zephyr ${r.tag_name}`).trim(),
+          lts: LTS_TAG_RE.test(r.tag_name!),
           publishedAt: r.published_at,
-        });
+          isLatest: false,
+        }));
+      // Keep bundled releases that fell off the first API page (e.g. older LTS patch releases)
+      for (const r of bundled) {
+        if (!r.isBranch && !tagReleases.some((t) => t.tag === r.tag)) tagReleases.push({ ...r, isLatest: false });
       }
-
-      // Sort semantic version descending so newer releases (e.g. v4.5.0)
-      // take precedence over patch releases of older series (e.g. v4.3.2)
       tagReleases.sort((a, b) => compareSemverDesc(a.tag, b.tag));
+      if (tagReleases.length > 0) tagReleases[0].isLatest = true;
 
-      if (tagReleases.length > 0) {
-        tagReleases[0].isLatest = true;
-      }
-
-      releases.push(...tagReleases);
-
+      const releases: Release[] = [
+        bundledByTag.get('main') || { tag: 'main', name: 'Zephyr main (Development)', isBranch: true },
+        ...tagReleases,
+      ];
       try {
-        localStorage.setItem('zephyr_startr_cached_releases', JSON.stringify(releases));
+        localStorage.setItem(RELEASES_CACHE_KEY, JSON.stringify(releases));
       } catch {
-        // Ignore cache write error
+        // Ignore cache write errors
       }
-
-      return { releases, source: 'api', rateLimitRemaining: remaining };
+      return { releases, source: 'api', rateLimitRemaining, rateLimitLimit };
     }
   } catch (err) {
     console.warn('Failed to fetch releases from GitHub API, falling back:', err);
   }
 
-  // Try cached releases
   try {
-    const cached = localStorage.getItem('zephyr_startr_cached_releases') ||
-      localStorage.getItem('zephyr_initializer_cached_releases') ||
-      localStorage.getItem('zephyrinit_cached_releases');
+    const cached = localStorage.getItem(RELEASES_CACHE_KEY);
     if (cached) {
-      const parsed: Release[] = JSON.parse(cached);
-      // Ensure the cached dataset contains at least v4.5.0; if it's an older cache, bypass and use bundled
-      const has45OrNewer = parsed.some((r) => {
-        const [maj, min] = parseSemver(r.tag);
-        return maj > 4 || (maj === 4 && min >= 5);
-      });
-      if (has45OrNewer) {
-        return { releases: parsed, source: 'cached' };
-      }
-      localStorage.removeItem('zephyr_startr_cached_releases');
+      const parsed: Release[] = JSON.parse(cached).filter((r: Release) => isSupportedRelease(r.tag));
+      if (parsed.length > 1) return { releases: parsed, source: 'cached' };
     }
   } catch {
-    // Ignore cache error
+    // Ignore cache errors
   }
 
-  // Fallback to bundled dataset
-  const res = await fetch('./data/releases.json');
-  const releases = await res.json();
-  return { releases, source: 'bundled' };
+  return { releases: bundled, source: 'bundled' };
 }
 
-export async function fetchBoards(): Promise<{ boards: Board[]; source: 'api' | 'cached' | 'bundled' }> {
-  // Check local storage cache first if within 24 hours
-  try {
-    const cached = localStorage.getItem('zephyr_startr_cached_boards') ||
-      localStorage.getItem('zephyr_initializer_cached_boards') ||
-      localStorage.getItem('zephyrinit_cached_boards');
-    const cachedTime = localStorage.getItem('zephyr_startr_cached_boards_time') ||
-      localStorage.getItem('zephyr_initializer_cached_boards_time') ||
-      localStorage.getItem('zephyrinit_cached_boards_time');
-    if (cached && cachedTime && Date.now() - parseInt(cachedTime, 10) < 24 * 60 * 60 * 1000) {
-      return { boards: JSON.parse(cached), source: 'cached' };
-    }
-  } catch {
-    // Ignore cache error
-  }
+const boardsCache = new Map<string, Board[]>();
 
-  // Load bundled comprehensive dataset
-  try {
-    const res = await fetch('./data/boards.json');
-    if (res.ok) {
+/**
+ * Loads the board list generated for a Zephyr release. Releases newer than the last data build
+ * fall back to the `main` list (`fallbackFrom` tells the caller).
+ */
+export async function fetchBoards(version: string): Promise<{ boards: Board[]; version: string; fallbackFrom?: string }> {
+  const load = async (tag: string): Promise<Board[] | null> => {
+    const cached = boardsCache.get(tag);
+    if (cached) return cached;
+    try {
+      const res = await fetch(`./data/boards/${encodeURIComponent(tag)}.json`);
+      if (!res.ok) return null;
       const boards: Board[] = await res.json();
-      try {
-        localStorage.setItem('zephyr_startr_cached_boards', JSON.stringify(boards));
-        localStorage.setItem('zephyr_startr_cached_boards_time', Date.now().toString());
-      } catch {
-        // Storage limit might be reached
-      }
-      return { boards, source: 'bundled' };
+      boardsCache.set(tag, boards);
+      return boards;
+    } catch {
+      return null;
     }
-  } catch (err) {
-    console.warn('Failed to load bundled boards, trying fallback:', err);
-  }
-
-  // Minimal fallback if fetch fails
-  return {
-    boards: [
-      {
-        id: 'nrf52840dk/nrf52840',
-        name: 'Nordic nRF52840 DK',
-        board: 'nrf52840dk',
-        target: 'nrf52840dk_nrf52840',
-        vendor: 'Nordic Semiconductor',
-        vendorKey: 'nordic',
-        arch: 'arm',
-        popular: true,
-        description: 'Popular Nordic Bluetooth LE 5.4, 802.15.4 development kit',
-      },
-      {
-        id: 'esp32_devkitc_wroom',
-        name: 'ESP32 DevKitC WROOM',
-        board: 'esp32_devkitc_wroom',
-        target: 'esp32_devkitc_wroom',
-        vendor: 'Espressif Systems',
-        vendorKey: 'espressif',
-        arch: 'xtensa',
-        popular: true,
-        description: 'Wi-Fi & Bluetooth dual-core microcontroller',
-      },
-      {
-        id: 'nucleo_f401re',
-        name: 'STM32 Nucleo F401RE',
-        board: 'nucleo_f401re',
-        target: 'nucleo_f401re',
-        vendor: 'STMicroelectronics',
-        vendorKey: 'st',
-        arch: 'arm',
-        popular: true,
-        description: 'ARM Cortex-M4 84MHz with Arduino Uno headers',
-      },
-      {
-        id: 'rpi_pico',
-        name: 'Raspberry Pi Pico',
-        board: 'rpi_pico',
-        target: 'rpi_pico',
-        vendor: 'Raspberry Pi',
-        vendorKey: 'raspberrypi',
-        arch: 'arm',
-        popular: true,
-        description: 'RP2040 dual ARM Cortex-M0+ microcontroller',
-      },
-      {
-        id: 'native_sim',
-        name: 'Native Host Simulator (POSIX)',
-        board: 'native_sim',
-        target: 'native_sim',
-        vendor: 'POSIX / Simulator',
-        vendorKey: 'posix',
-        arch: 'posix',
-        popular: true,
-        description: 'Run Zephyr natively as a process on Linux / macOS without hardware',
-      },
-    ],
-    source: 'bundled',
   };
+
+  const boards = await load(version);
+  if (boards) return { boards, version };
+  const fallback = await load('main');
+  return { boards: fallback || [], version: 'main', fallbackFrom: version };
+}
+
+/** Finds a board by id, accepting equivalent spellings (`rpi_pico` vs `rpi_pico/rp2040`). */
+export function findBoard(boards: Board[], id: string): Board | undefined {
+  const exact = boards.find((b) => b.id === id);
+  if (exact) return exact;
+  const [name, soc, ...rest] = id.split('/');
+  return boards.find((b) => {
+    if (b.board !== name) return false;
+    if (!soc) return b.id === name || b.id === `${name}/${b.socs?.[0]}`;
+    if (rest.length === 0 && b.socs?.length === 1 && b.socs[0] === soc) return b.id === name;
+    return false;
+  });
 }
 
 export async function fetchModules(): Promise<Module[]> {
