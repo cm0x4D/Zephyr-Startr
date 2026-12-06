@@ -1,9 +1,10 @@
 import React from 'react';
 import { AlertTriangle, ChevronDown, Cpu } from 'lucide-react';
 import { isRustSupported } from '../services/generator';
+import { LanguagePicker } from './LanguagePicker';
 import { TemplatePicker } from './TemplatePicker';
 import { VersionPicker } from './VersionPicker';
-import type { Board, Language, ProjectConfig, ProjectTemplate, Release, WorkspaceType } from '../types';
+import type { Board, ProjectConfig, ProjectTemplate, Release, WorkspaceType } from '../types';
 
 interface ProjectSettingsProps {
   config: ProjectConfig;
@@ -127,21 +128,10 @@ export const ProjectSettings: React.FC<ProjectSettingsProps> = ({
 
         <div className="field">
           <span className="field-label">Language</span>
-          <Segmented<Language>
-            label="Language"
+          <LanguagePicker
             value={config.language}
+            rustSupported={rustSupported}
             onChange={(language) => onChangeConfig({ language })}
-            options={[
-              { value: 'c', label: 'C' },
-              { value: 'cpp', label: 'C++' },
-              {
-                value: 'rust',
-                label: 'Rust',
-                badge: 'experimental',
-                disabled: !rustSupported && config.language !== 'rust',
-                title: rustSupported ? undefined : 'Rust support requires Zephyr 4.0 or newer',
-              },
-            ]}
           />
         </div>
 

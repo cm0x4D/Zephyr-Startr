@@ -723,23 +723,23 @@
 }
 
 .logo-badge {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   box-shadow: none;
 }
 
 .logo-svg {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
 }
 
 .brand-title {
-  font-size: 1.15rem;
+  font-size: 1.35rem;
 }
 
 .brand-subtitle {
   margin-top: 0;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
 }
 
 .ratelimit-warning {
@@ -1901,4 +1901,19 @@
 
 .kconfig-file-input:first-child {
   padding-top: 0.6rem;
+}
+
+.template-row.disabled,
+.template-row:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.template-row:disabled:hover {
+  background: none;
+}
+
+.language-badge {
+  margin-left: 0.45rem;
+  vertical-align: middle;
 }
