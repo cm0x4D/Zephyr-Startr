@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { Check, RotateCcw, Search, X } from 'lucide-react';
+import { FilterDropdown } from './FilterDropdown';
 import type { Board } from '../types';
 
 const MAX_RESULTS = 100;
@@ -23,6 +24,7 @@ export const BoardModal: React.FC<BoardModalProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [arch, setArch] = useState('all');
+  const [vendor, setVendor] = useState('all');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -33,23 +35,44 @@ export const BoardModal: React.FC<BoardModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
+  // Each filter lists only values that have boards under the other filter, with their counts
   const architectures = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const b of boards) if (b.arch !== 'unknown') counts.set(b.arch, (counts.get(b.arch) || 0) + 1);
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([a]) => a);
-  }, [boards]);
+    for (const b of boards) {
+      if (b.arch === 'unknown' || (vendor !== 'all' && b.vendorKey !== vendor)) continue;
+      counts.set(b.arch, (counts.get(b.arch) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [boards, vendor]);
+
+  const vendors = useMemo(() => {
+    const counts = new Map<string, { name: string; count: number }>();
+    for (const b of boards) {
+      if (arch !== 'all' && b.arch !== arch) continue;
+      const entry = counts.get(b.vendorKey) ?? { name: b.vendor || b.vendorKey, count: 0 };
+      entry.count++;
+      counts.set(b.vendorKey, entry);
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[1].name.localeCompare(b[1].name));
+  }, [boards, arch]);
 
   const filtered = useMemo(() => {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     return boards.filter((b) => {
       if (arch !== 'all' && b.arch !== arch) return false;
+      if (vendor !== 'all' && b.vendorKey !== vendor) return false;
       if (terms.length === 0) return true;
       const haystack = [b.name, b.id, b.vendor, ...(b.socs ?? [])].join(' ').toLowerCase();
       return terms.every((t) => haystack.includes(t));
     });
-  }, [boards, query, arch]);
+  }, [boards, query, arch, vendor]);
+
+  const hasFilters = query !== '' || arch !== 'all' || vendor !== 'all';
+  const resetFilters = () => {
+    setQuery('');
+    setArch('all');
+    setVendor('all');
+  };
 
   if (!isOpen) return null;
 
@@ -85,17 +108,32 @@ export const BoardModal: React.FC<BoardModalProps> = ({
               </button>
             )}
           </div>
-          <div className="select-wrapper">
-            <select className="select-input" value={arch} onChange={(e) => setArch(e.target.value)} aria-label="Architecture">
-              <option value="all">All architectures</option>
-              {architectures.map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="select-arrow icon-xs" />
-          </div>
+          <FilterDropdown
+            label="Architecture"
+            allLabel="All architectures"
+            options={architectures.map(([a, count]) => ({ value: a, label: a, count }))}
+            value={arch}
+            onChange={setArch}
+          />
+          <FilterDropdown
+            label="Manufacturer"
+            allLabel="All manufacturers"
+            options={vendors.map(([key, { name, count }]) => ({ value: key, label: name, count }))}
+            value={vendor}
+            onChange={setVendor}
+            searchable
+          />
+        </div>
+
+        <div className="board-filter-status">
+          <span>
+            {hasFilters && `${filtered.length.toLocaleString()} of ${boards.length.toLocaleString()} boards match`}
+          </span>
+          {hasFilters && (
+            <button type="button" className="filter-reset" onClick={resetFilters}>
+              <RotateCcw className="icon-xs" /> Reset filters
+            </button>
+          )}
         </div>
 
         <div className="board-list">
