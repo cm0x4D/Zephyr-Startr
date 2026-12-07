@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import type { Board, GeneratedFile, Module, ProjectConfig, ProjectTemplate, Release } from './types';
+import type { Board, GeneratedFile, Language, Module, ProjectConfig, ProjectTemplate, Release } from './types';
 import { fetchBoards, fetchModules, fetchReleases, findBoard } from './services/zephyrApi';
 import {
   fetchBoardHardware,
@@ -18,6 +18,8 @@ import { KconfigEditor } from './components/KconfigEditor';
 import { BoardModal } from './components/BoardModal';
 import { FileExplorerModal } from './components/FileExplorerModal';
 import { ActionBar } from './components/ActionBar';
+import { CreateRepoModal } from './components/CreateRepoModal';
+import { devcontainerFiles } from './services/githubRepo';
 import { ApiTokenModal } from './components/ApiTokenModal';
 import { Toast, type ToastMessage } from './components/Toast';
 import { Bluetooth, CloudUpload, Hand, Lightbulb, SquareTerminal, Thermometer } from 'lucide-react';
@@ -81,7 +83,8 @@ const DEFAULT_CONFIG: ProjectConfig = {
   dtsOverlay: '',
 };
 
-const LANG_MODULE_IDS = ['lang-c', 'lang-cpp', 'lang-rust'];
+const LANG_MODULE_IDS = ['lang-c', 'lang-cpp', 'lang-rust', 'lang-swift'];
+const LANG_MODULE: Record<string, string> = { c: 'lang-c', cpp: 'lang-cpp', rust: 'lang-rust', swift: 'lang-swift' };
 
 // Parsed once at load: tells us whether the URL pinned a specific Zephyr version.
 const INITIAL_URL_STATE = decodeProjectState();
@@ -111,9 +114,8 @@ export const App: React.FC = () => {
     if (!urlState) return DEFAULT_CONFIG;
     const initialConfig = { ...DEFAULT_CONFIG, ...urlState };
     // Ensure language module is in selectedModuleIds
-    const langModuleId = initialConfig.language === 'cpp' ? 'lang-cpp' : (initialConfig.language === 'rust' ? 'lang-rust' : 'lang-c');
-    const langModules = ['lang-c', 'lang-cpp', 'lang-rust'];
-    const filtered = initialConfig.selectedModuleIds.filter((id) => !langModules.includes(id));
+    const langModuleId = LANG_MODULE[initialConfig.language] ?? 'lang-c';
+    const filtered = initialConfig.selectedModuleIds.filter((id) => !LANG_MODULE_IDS.includes(id));
     initialConfig.selectedModuleIds = [langModuleId, ...filtered];
     return initialConfig;
   });
@@ -131,6 +133,7 @@ export const App: React.FC = () => {
   const [isBoardModalOpen, setIsBoardModalOpen] = useState(false);
   const [isExplorerOpen, setIsExplorerOpen] = useState(false);
   const [isTokenModalOpen, setIsTokenModalOpen] = useState(false);
+  const [isRepoOpen, setIsRepoOpen] = useState(false);
 
   // Toast notifications
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -291,14 +294,8 @@ export const App: React.FC = () => {
     setConfig((prev) => {
       const next = { ...prev, ...updates };
       if (updates.language && updates.language !== prev.language) {
-        const langModuleMap: Record<string, string> = {
-          c: 'lang-c',
-          cpp: 'lang-cpp',
-          rust: 'lang-rust',
-        };
-        const langModules = ['lang-c', 'lang-cpp', 'lang-rust'];
-        const nonLang = prev.selectedModuleIds.filter((id) => !langModules.includes(id));
-        next.selectedModuleIds = [langModuleMap[updates.language] || 'lang-c', ...nonLang];
+        const nonLang = prev.selectedModuleIds.filter((id) => !LANG_MODULE_IDS.includes(id));
+        next.selectedModuleIds = [LANG_MODULE[updates.language] || 'lang-c', ...nonLang];
       }
       return next;
     });
@@ -338,7 +335,7 @@ export const App: React.FC = () => {
   const handleToggleModule = useCallback(
     (moduleId: string) => {
       if (LANG_MODULE_IDS.includes(moduleId)) {
-        const newLang = moduleId === 'lang-cpp' ? 'cpp' : moduleId === 'lang-rust' ? 'rust' : 'c';
+        const newLang = (Object.keys(LANG_MODULE) as Language[]).find((l) => LANG_MODULE[l] === moduleId) ?? 'c';
         handleChangeConfig({ language: newLang });
         return;
       }
@@ -376,6 +373,19 @@ export const App: React.FC = () => {
     },
     [config.templateId, config.selectedModuleIds, modules, handleChangeConfig]
   );
+
+  // GitHub repository: the project files at the repository root, plus a dev container for Codespaces
+  // (standalone workspaces only: there the repository root is the West workspace)
+  const repoDevcontainer = useMemo(() => {
+    if (config.workspaceType === 'application') return [];
+    // Espressif Wi-Fi and Bluetooth need binary blobs
+    const blobs =
+      currentBoard?.socVendor === 'espressif' &&
+      config.selectedModuleIds.some((id) => ['wifi', 'bluetooth', 'bt_mesh', 'bt_nus'].includes(id))
+        ? 'hal_espressif'
+        : undefined;
+    return devcontainerFiles(effectiveConfig, currentBoard, currentRelease, blobs);
+  }, [config.workspaceType, config.selectedModuleIds, effectiveConfig, currentBoard, currentRelease]);
 
   // Action Bar Handlers
   const handleGenerate = useCallback(async () => {
@@ -492,6 +502,7 @@ export const App: React.FC = () => {
       <ActionBar
         onGenerate={handleGenerate}
         onExplore={handleExplore}
+        onCreateRepo={() => setIsRepoOpen(true)}
         onShare={handleShare}
         onReset={handleReset}
         isGenerating={isGenerating}
@@ -505,6 +516,15 @@ export const App: React.FC = () => {
         zephyrVersion={config.zephyrVersion}
         selectedBoard={currentBoard}
         onSelectBoard={(board) => handleChangeConfig({ boardId: board.id })}
+      />
+
+      <CreateRepoModal
+        key={isRepoOpen ? 'open' : 'closed'}
+        isOpen={isRepoOpen}
+        onClose={() => setIsRepoOpen(false)}
+        config={effectiveConfig}
+        files={generatedFiles}
+        devcontainer={repoDevcontainer}
       />
 
       <FileExplorerModal

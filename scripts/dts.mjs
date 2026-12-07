@@ -361,7 +361,7 @@ export function readTargetLabels(src, dtsFile, arch) {
     join(src, 'include', 'zephyr'),
   ];
   const { text, ctx } = preprocess(dtsFile, includeDirs);
-  const { labels } = parseDts(text);
+  const { root, labels } = parseDts(text);
   const rows = [];
   for (const [label, node] of labels) {
     const compat = node.props.get('compatible');
@@ -374,5 +374,19 @@ export function readTargetLabels(src, dtsFile, arch) {
     rows.push([label, node.path, Array.isArray(compat) ? compat.join(' ') : '', okay ? 1 : 0]);
   }
   rows.sort((a, b) => a[0].localeCompare(b[0]));
-  return { rows, missing: [...ctx.missing] };
+
+  // The target's CPU: first enabled /cpus/cpu@N with a compatible, plus its RISC-V ISA string
+  let cpu;
+  const cpus = root.children.get('cpus');
+  for (const node of cpus?.children.values() ?? []) {
+    const compat = node.props.get('compatible');
+    const status = node.props.get('status');
+    if (!Array.isArray(compat) || (Array.isArray(status) && status[0] !== 'okay')) continue;
+    // newer / older releases; some boards set it on /cpus for all cores
+    const isa =
+      node.props.get('riscv,isa-base') ?? node.props.get('riscv,isa') ?? cpus.props.get('riscv,isa-base') ?? cpus.props.get('riscv,isa');
+    cpu = { compatible: compat[0], ...(Array.isArray(isa) ? { isa: isa[0] } : {}) };
+    break;
+  }
+  return { rows, cpu, missing: [...ctx.missing] };
 }

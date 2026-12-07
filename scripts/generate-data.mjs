@@ -33,7 +33,7 @@ const KCONFIG_DIR = join(DATA_DIR, 'kconfig');
 const HARDWARE_DIR = join(DATA_DIR, 'hardware');
 const DEVICETREE_DIR = join(DATA_DIR, 'devicetree');
 // Bump when the .meta.json content changes, so cached release data is regenerated
-const META_SCHEMA = 3;
+const META_SCHEMA = 4;
 // Raw kconfig.json downloads (10-17 MB each), kept out of public/
 const RAW_CACHE_DIR = join(ROOT, 'node_modules', '.cache', 'zephyr-startr');
 const MODULES_FILE = join(DATA_DIR, 'modules.json');
@@ -292,9 +292,11 @@ function buildBoards(src) {
         const qualifiers = target.split('/').slice(single ? 2 : 1).join('/');
         const arch = info.arch || fallbackArch;
         const dtsFile = arch ? targetDtsFile(dir, def.name, target, single) : null;
+        let cpu;
         if (dtsFile) {
           try {
-            const { rows } = readTargetLabels(src, dtsFile, arch);
+            const { rows, cpu: targetCpu } = readTargetLabels(src, dtsFile, arch);
+            cpu = targetCpu;
             if (!devicetree.has(def.name)) devicetree.set(def.name, { rows: [], index: new Map(), t: {} });
             const dt = devicetree.get(def.name);
             dt.t[id] = rows.map((row) => {
@@ -320,6 +322,9 @@ function buildBoards(src) {
           flash: typeof info.flash === 'number' ? info.flash : undefined,
           features: Array.isArray(info.supported) ? info.supported.map(String) : undefined,
           simulator: ['qemu', 'native', 'sim'].includes(info.type) || undefined,
+          // CPU from the devicetree, e.g. "arm,cortex-m4f" (+ "rv32imac" for RISC-V): decides Swift support
+          cpu: cpu?.compatible,
+          isa: cpu?.isa,
         });
       });
     }

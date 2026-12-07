@@ -93,6 +93,43 @@ export function rustTemplateStyle(zephyrVersion: string): 'printk' | 'log' | 'pa
   return 'log';
 }
 
+// ---------------------------------------------------------------------------
+// Swift (very experimental): https://github.com/cm0x4D/zephyr-lang-swift
+// ---------------------------------------------------------------------------
+
+export const SWIFT_MODULE_URL = 'https://github.com/cm0x4D/zephyr-lang-swift';
+
+/** Cortex-M cores with an Embedded Swift stdlib slice (the module's SWIFT_SUPPORTED Kconfig). */
+const SWIFT_CORTEX_M = /^arm,cortex-m(0|0\+|1|3|4|4f|7|33|33f|55|55f|85|85f)$/;
+
+/**
+ * Whether the Swift module supports this release and board target. The module is tested with Zephyr 4.5
+ * only. CPUs come from the board's devicetree; without that data the architecture decides.
+ */
+export function swiftSupport(zephyrVersion: string, board?: Board): { supported: boolean; reason?: string } {
+  const m = zephyrVersion.match(/^v?(\d+)\.(\d+)\./);
+  if (zephyrVersion !== 'main' && !(m && (Number(m[1]) > 4 || (Number(m[1]) === 4 && Number(m[2]) >= 5)))) {
+    return { supported: false, reason: 'The Swift module requires Zephyr 4.5 or newer.' };
+  }
+  if (!board) return { supported: true };
+  const cpu = board.cpu ?? '';
+  switch (board.arch) {
+    case 'arm':
+      if (!cpu || SWIFT_CORTEX_M.test(cpu)) return { supported: true };
+      return { supported: false, reason: `Embedded Swift does not support this CPU (${cpu}); Cortex-M0/M3/M4/M7/M33/M55/M85 only.` };
+    case 'riscv':
+      if (/^rv32e/.test(board.isa ?? '')) return { supported: false, reason: 'Embedded Swift does not support RV32E cores.' };
+      return { supported: true };
+    case 'x86':
+      return { supported: true };
+    default:
+      return {
+        supported: false,
+        reason: `Embedded Swift does not support the ${board.arch} architecture (Cortex-M, RISC-V and x86 only).`,
+      };
+  }
+}
+
 /** Rust support was added in Zephyr 4.0. */
 export function isRustSupported(zephyrVersion: string): boolean {
   if (zephyrVersion === 'main') return true;
@@ -246,7 +283,15 @@ ${allowlistYaml}${
       revision: ${rustModuleRevision(release)}
       path: modules/lang/rust
 `
-      : ''
+      : config.language === 'swift'
+        ? `
+    # Swift language support (very experimental)
+    - name: zephyr-lang-swift
+      url: ${SWIFT_MODULE_URL}
+      revision: main
+      path: modules/lang/swift
+`
+        : ''
   }
   self:
     path: app
@@ -265,6 +310,18 @@ project(${safeName})
 
 # Build Rust application using Zephyr cargo integration
 rust_cargo_application()
+`;
+  }
+
+  if (lang === 'swift') {
+    return `# CMake only supports Swift with the Ninja generator, from CMake 3.29 on
+cmake_minimum_required(VERSION 3.29)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(${safeName})
+
+# Build src/*.swift with Embedded Swift (zephyr-lang-swift). Bridging.h exposes C macros to Swift.
+swift_application(BRIDGING_HEADER src/Bridging.h)
 `;
   }
 
@@ -323,6 +380,10 @@ export function generatePrjConf(config: ProjectConfig, modules: Module[], availa
     for (const kc of rustConfigs) {
       seenKconfig.add(kc);
     }
+  } else if (lang === 'swift') {
+    const swiftConfigs = ['CONFIG_SWIFT=y'];
+    categoryMap.set('Programming Language (Swift, very experimental)', swiftConfigs);
+    swiftConfigs.forEach((kc) => seenKconfig.add(kc));
   }
 
   for (const m of modules) {
@@ -730,6 +791,82 @@ ${deps.join('\n')}
 `;
 }
 
+/** Swift can only use the LED when GPIO is enabled; the bridging header evaluates the devicetree macros. */
+const swiftUsesLed = (modules: Module[]) => modules.some((m) => m.id === 'gpio');
+
+export function generateSwiftBridgingHeader(config: ProjectConfig, modules: Module[]): string {
+  const led = swiftUsesLed(modules)
+    ? `
+#include <zephyr/drivers/gpio.h>
+
+/* The board's led0 alias, if it has one: Swift checks has_led0 before using it. */
+#if DT_NODE_HAS_STATUS(DT_ALIAS(led0), okay)
+static const struct gpio_dt_spec led0 = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+static const bool has_led0 = true;
+#else
+static const struct gpio_dt_spec led0 = {0};
+static const bool has_led0 = false;
+#endif
+static const gpio_flags_t led0_flags = GPIO_OUTPUT_ACTIVE;
+`
+    : '';
+  return `/*
+ * ${config.name}: C declarations exposed to Swift.
+ *
+ * Swift imports Zephyr's functions (including static inline ones) and simple constant macros, but not
+ * function-like macros such as DT_ALIAS, GPIO_DT_SPEC_GET or LOG_INF. Evaluate those here.
+ */
+#pragma once
+
+#include <stdbool.h>
+${led}`;
+}
+
+export function generateMainSwift(config: ProjectConfig, modules: Module[]): string {
+  const body = swiftUsesLed(modules)
+    ? `    guard has_led0 else {
+      print("This board has no led0 alias: nothing to blink")
+      return
+    }
+    var led = led0  // local copy so it can be passed by pointer
+    guard gpio_is_ready_dt(&led) else {
+      print("LED device not ready")
+      return
+    }
+    guard gpio_pin_configure_dt(&led, led0_flags) == 0 else {
+      print("Failed to configure the LED")
+      return
+    }
+
+    var on = true
+    while true {
+      _ = gpio_pin_toggle_dt(&led)
+      on.toggle()
+      print(on ? "LED on" : "LED off")
+      k_msleep(1000)
+    }`
+    : `    while true {
+      print("Still running")
+      k_msleep(5000)
+    }`;
+  return `// ${config.name}: Embedded Swift on Zephyr (very experimental, see README.md)
+//
+// Zephyr's C API is available directly; macros are bridged in Bridging.h.
+// print() of string literals does not allocate; string interpolation, classes and arrays use the heap.
+
+@main
+struct Main {
+  static func main() {
+    // CONFIG_BOARD comes from autoconf.h and is imported as a String constant
+    print("Hello from Swift on ", terminator: "")
+    print(CONFIG_BOARD)
+
+${body}
+  }
+}
+`;
+}
+
 export function generateLibRs(config: ProjectConfig, board?: Board): string {
   const boardId = board ? board.id : config.boardId;
   const boardName = board ? board.name : config.boardId;
@@ -832,8 +969,15 @@ export function generateReadmeMd(config: ProjectConfig, modules: Module[], board
 `
       : '';
 
-  const langLabel = lang === 'cpp' ? 'C++ (C++17)' : (lang === 'rust' ? 'Rust (experimental)' : 'C (C99/C11)');
-  const mainSourceFile = lang === 'cpp' ? 'main.cpp' : (lang === 'rust' ? 'src/lib.rs' : 'main.c');
+  const langLabel =
+    lang === 'cpp'
+      ? 'C++ (C++17)'
+      : lang === 'rust'
+        ? 'Rust (experimental)'
+        : lang === 'swift'
+          ? 'Swift (very experimental)'
+          : 'C (C99/C11)';
+  const mainSourceFile = lang === 'cpp' ? 'main.cpp' : lang === 'rust' ? 'src/lib.rs' : lang === 'swift' ? 'main.swift' : 'main.c';
 
   let modsTable = '| Module | Category | Required West Projects | Description |\n|---|---|---|---|\n';
   if (modules.length > 0) {
@@ -845,7 +989,19 @@ export function generateReadmeMd(config: ProjectConfig, modules: Module[], board
     modsTable += '| *(none)* | `Core` | *(none)* | Minimal application |\n';
   }
 
-  const langSection = lang === 'cpp'
+  const swiftSection = `### Programming Language: Embedded Swift (very experimental)
+> **Warning:** Swift support is **very experimental**. It comes from [zephyr-lang-swift](${SWIFT_MODULE_URL}), a young module tested with Zephyr v4.5.0 on a handful of boards and QEMU targets, not yet on real hardware. Expect things to break.
+
+This project uses the module (declared in \`west.yml\`):
+- Source entry point: \`${isStandalone ? 'app/' : ''}src/main.swift\`
+- C bridging header: \`${isStandalone ? 'app/' : ''}src/Bridging.h\` — Swift cannot import function-like C macros (\`DT_*\`, \`GPIO_DT_SPEC_GET\`, \`LOG_*\`…), so they are evaluated there
+- Kconfig option: \`CONFIG_SWIFT=y\` (selects \`CONFIG_EXPERIMENTAL\`)
+- Requirements: a [swift.org](https://www.swift.org/install/) toolchain with Embedded Swift (6.4; Xcode's toolchain lacks the embedded stdlib), **CMake 3.29+** and Ninja
+- \`swiftc\` is taken from \`SWIFTC\` or \`PATH\`; with swiftly: \`export SWIFTC="$(swiftly use --print-location)/usr/bin/swiftc"\`
+- Supported CPUs: Cortex-M0/M0+/M1/M3/M4/M7/M33/M55/M85, RISC-V (not RV32E), x86 (untested)
+`;
+
+  const langSection = lang === 'swift' ? swiftSection : lang === 'cpp'
     ? `### Programming Language: Modern C++
 This project is configured for **Modern C++ (C++17)** development with Zephyr RTOS:
 - Source entry point: \`${isStandalone ? 'app/' : ''}src/main.cpp\`
@@ -872,7 +1028,20 @@ This project is configured for standard **C (C99/C11)** embedded development:
 `);
 
   if (isStandalone) {
-    const fileTree = lang === 'rust'
+    const fileTree = lang === 'swift'
+      ? `${config.name}/
+├── .venv/            # Python virtual environment at workspace root
+├── .gitignore        # Git ignore rules (ignores .venv, build, zephyr, modules)
+├── README.md         # This workspace guide
+└── app/              # Application manifest repository
+    ├── west.yml      # West manifest (includes zephyr-lang-swift)
+    ├── CMakeLists.txt# CMake application build script (swift_application)
+    ├── prj.conf      # Kconfig project settings (CONFIG_SWIFT=y)
+    ├── sample.yaml   # Twister automated test metadata
+    └── src/
+        ├── main.swift# Swift entry point (@main)
+        └── Bridging.h# C declarations and macros exposed to Swift`
+      : lang === 'rust'
       ? `${config.name}/
 ├── .venv/            # Python virtual environment at workspace root
 ├── .gitignore        # Git ignore rules (ignores .venv, build, zephyr, modules)
@@ -1057,7 +1226,17 @@ ${fileTree}
   }
 
   // Application Only mode
-  const appFileTree = lang === 'rust'
+  const appFileTree = lang === 'swift'
+    ? `${config.name}/
+├── CMakeLists.txt   # CMake application configuration (swift_application)
+├── prj.conf         # Kconfig project settings (CONFIG_SWIFT=y)
+├── sample.yaml      # Twister automated test metadata
+├── README.md        # Getting started guide
+├── .gitignore       # Git ignore rules
+└── src/
+    ├── main.swift   # Swift entry point (@main)
+    └── Bridging.h   # C declarations and macros exposed to Swift`
+    : lang === 'rust'
     ? `${config.name}/
 ├── CMakeLists.txt   # CMake application configuration (rust_cargo_application)
 ├── Cargo.toml       # Cargo staticlib manifest
@@ -1255,6 +1434,19 @@ export function generateAllFiles(
       name: 'lib.rs',
       content: generateLibRs(config, board),
       language: 'rust',
+    });
+  } else if (lang === 'swift') {
+    files.push({
+      path: `${prefix}src/main.swift`,
+      name: 'main.swift',
+      content: generateMainSwift(config, modules),
+      language: 'swift',
+    });
+    files.push({
+      path: `${prefix}src/Bridging.h`,
+      name: 'Bridging.h',
+      content: generateSwiftBridgingHeader(config, modules),
+      language: 'c',
     });
   } else if (lang === 'cpp') {
     files.push({

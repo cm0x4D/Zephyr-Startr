@@ -1,16 +1,17 @@
 import React from 'react';
-import { Download, FolderTree, MoreHorizontal, RotateCcw, Share2 } from 'lucide-react';
+import { Download, FolderGit2, FolderTree, MoreHorizontal, RotateCcw, Share2 } from 'lucide-react';
 import { Menu } from './Menu';
 
 interface ActionBarProps {
   onGenerate: () => void;
   onExplore: () => void;
+  onCreateRepo: () => void;
   onShare: () => void;
   onReset: () => void;
   isGenerating: boolean;
 }
 
-export const ActionBar: React.FC<ActionBarProps> = ({ onGenerate, onExplore, onShare, onReset, isGenerating }) => {
+export const ActionBar: React.FC<ActionBarProps> = ({ onGenerate, onExplore, onCreateRepo, onShare, onReset, isGenerating }) => {
   return (
     <footer className="action-bar">
       <div className="action-bar-container">
@@ -33,6 +34,16 @@ export const ActionBar: React.FC<ActionBarProps> = ({ onGenerate, onExplore, onS
         >
           <FolderTree className="icon-xs" />
           <span>Preview files</span>
+        </button>
+
+        <button
+          type="button"
+          className="action-btn btn-secondary"
+          onClick={onCreateRepo}
+          title="Create a GitHub repository with the project, optionally ready for GitHub Codespaces"
+        >
+          <FolderGit2 className="icon-xs" />
+          <span className="btn-text">GitHub repo</span>
         </button>
 
         <button

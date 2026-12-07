@@ -57,6 +57,20 @@
     ]
   },
   {
+    "id": "lang-swift",
+    "name": "Swift Language (Embedded Swift, very experimental)",
+    "category": "Programming Languages",
+    "description": "Embedded Swift application code (src/main.swift) using Zephyr's C API through the zephyr-lang-swift module. Very experimental.",
+    "kconfig": [
+      "CONFIG_SWIFT=y"
+    ],
+    "tags": [
+      "swift",
+      "embedded-swift",
+      "language"
+    ]
+  },
+  {
     "id": "logging",
     "name": "Logging Subsystem",
     "category": "Core",

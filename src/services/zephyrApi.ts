@@ -252,6 +252,14 @@ export async function fetchModules(): Promise<Module[]> {
       tags: ['rust', 'language'],
     },
     {
+      id: 'lang-swift',
+      name: 'Swift Language',
+      category: 'Programming Languages',
+      description: 'Embedded Swift (src/main.swift), very experimental',
+      kconfig: ['CONFIG_SWIFT=y'],
+      tags: ['swift', 'language'],
+    },
+    {
       id: 'logging',
       name: 'Logging Subsystem',
       category: 'Core',

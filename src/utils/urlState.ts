@@ -66,7 +66,7 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
     if (workspace === 'standalone' || workspace === 'application') {
       state.workspaceType = workspace;
     }
-    if (lang === 'c' || lang === 'cpp' || lang === 'rust') {
+    if (lang === 'c' || lang === 'cpp' || lang === 'rust' || lang === 'swift') {
       state.language = lang;
     }
     if (modulesStr) {
@@ -74,6 +74,7 @@ export function decodeProjectState(): Partial<ProjectConfig> | null {
       if (!state.language) {
         if (state.selectedModuleIds.includes('lang-cpp')) state.language = 'cpp';
         else if (state.selectedModuleIds.includes('lang-rust')) state.language = 'rust';
+        else if (state.selectedModuleIds.includes('lang-swift')) state.language = 'swift';
         else if (state.selectedModuleIds.includes('lang-c')) state.language = 'c';
       }
     }
